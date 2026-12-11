@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AgentActionSchema, AgentResponseSchema } from "./schema.js";
 import type { EngineSnapshot } from "./engine.js";
 import type { PromptPayload } from "./prompt.js";
+import type { ModelRequestMetadata } from "./usage.js";
 
 const int = z.number().int().nonnegative();
 const stamp = { tick: z.number().int().positive(), preTick: z.boolean().optional(), sequence: int };
@@ -79,6 +80,7 @@ export const GameCheckpointSchema: z.ZodType<GameCheckpoint> = z.object({
 });
 
 export interface ModelCall {
+  metadata?: ModelRequestMetadata;
   id: string;
   agentId: string;
   tick: number;

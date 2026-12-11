@@ -4,6 +4,7 @@ import { ModelOutputError, type ModelClient, type ModelContext } from "./loop.js
 import type { PromptPayload } from "./prompt.js";
 import { AgentResponseSchema } from "./schema.js";
 import { MemorySummarySchema } from "./memory.js";
+import type { ModelRequestMetadata } from "./usage.js";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 const thinkingLevels: ThinkingLevel[] = [ThinkingLevel.MINIMAL, ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH, ThinkingLevel.XHIGH];
@@ -53,7 +54,7 @@ export class GeminiClient implements ModelClient {
     if (options.generateContent) this.request = options.generateContent;
     else {
       const ai = new GoogleGenAI({ apiKey: this.apiKey, httpOptions: {
-        timeout, retryOptions: { attempts: 3, initialDelay: 1, maxDelay: 8 },
+        timeout, retryOptions: { attempts: 10, initialDelay: 5, maxDelay: 60 },
       } });
       this.request = params => ai.models.generateContent(params);
     }
@@ -69,6 +70,10 @@ export class GeminiClient implements ModelClient {
 
   private async generateJson(prompt: PromptPayload, context: ModelContext, schema: unknown, maxOutputTokens: number, purpose = "turn"): Promise<unknown> {
     const label = `${context.agentId}, tick ${context.tick}, model ${this.model}, ${purpose}`;
+    const started = performance.now();
+    const metadata = (): ModelRequestMetadata => ({ model: this.model,
+      ...(this.thinkingLevel === undefined ? {} : { thinkingLevel: this.thinkingLevel.toLowerCase() }),
+      elapsedMs: Math.round(performance.now() - started) });
     let response: GenerateContentResponse;
     try {
       response = await this.request({ model: this.model, contents: prompt.userPrompt, config: {
@@ -77,10 +82,22 @@ export class GeminiClient implements ModelClient {
         ...(this.thinkingLevel === undefined ? {} : { thinkingConfig: { thinkingLevel: this.thinkingLevel } }),
       } });
     } catch (error) {
+      context.reportMetadata?.(metadata());
       let detail = error instanceof Error ? error.message : String(error);
       if (this.apiKey) detail = detail.split(this.apiKey).join("[REDACTED]");
       throw new Error(`Gemini request failed (${label}): ${detail}`);
     }
+    const usage = response.usageMetadata;
+    const count = (value: number | undefined): number | undefined =>
+      value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+    const counters = {
+      inputTokens: count(usage?.promptTokenCount), cachedInputTokens: count(usage?.cachedContentTokenCount),
+      outputTokens: count(usage?.candidatesTokenCount), thinkingTokens: count(usage?.thoughtsTokenCount),
+    };
+    context.reportMetadata?.({ ...metadata(),
+      ...(response.modelVersion === undefined ? {} : { modelVersion: response.modelVersion }),
+      ...Object.fromEntries(Object.entries(counters).filter(([, value]) => value !== undefined)),
+    });
     const text = response.text;
     const finishReason = response.candidates?.[0]?.finishReason;
     const raw = { text: text ?? null, finishReason: finishReason ?? null, promptFeedback: response.promptFeedback ?? null,

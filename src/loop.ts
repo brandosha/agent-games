@@ -5,8 +5,9 @@ import { randomUUID } from "node:crypto";
 import { AgentResponseSchema } from "./schema.js";
 import { GameCheckpointSchema, type GameStore, type ModelCall, type PendingTurn } from "./checkpoint.js";
 import { buildMemorySummaryPrompt, MemorySummarySchema, type MemorySummarizer } from "./memory.js";
+import type { ModelUsageContext, ModelUsageSummary } from "./usage.js";
 
-export interface ModelContext { agentId: AgentId; tick: number }
+export interface ModelContext extends ModelUsageContext { agentId: AgentId; tick: number }
 export interface ModelClient {
   /** Return null to stop cleanly without resolving the current tick. */
   generate(prompt: PromptPayload, context: ModelContext): Promise<unknown>;
@@ -35,7 +36,7 @@ export interface LoopResult {
   summariesGenerated: number;
 }
 
-export async function runGame(engine: GameEngine, client: ModelClient, options: { maxTicks?: number; store?: GameStore; memorySummarizer?: MemorySummarizer } = {}): Promise<LoopResult> {
+export async function runGame(engine: GameEngine, client: ModelClient, options: { maxTicks?: number; store?: GameStore; memorySummarizer?: MemorySummarizer; usageSummary?: ModelUsageSummary } = {}): Promise<LoopResult> {
   const maxTicks = options.maxTicks ?? Infinity;
   if (!(maxTicks > 0) || (maxTicks !== Infinity && !Number.isSafeInteger(maxTicks))) throw new Error("maxTicks must be a positive integer");
   let resolvedTicks = 0, promptsSent = 0, summariesGenerated = 0;
@@ -58,7 +59,8 @@ export async function runGame(engine: GameEngine, client: ModelClient, options: 
         kind: "memory_summary", status: "pending", response: null, error: null };
       save(call);
       try {
-        const raw = await summarize(prompt, { agentId: job.agentId, tick: job.throughTick });
+        const raw = await summarize(prompt, { agentId: job.agentId, tick: job.throughTick,
+          reportMetadata: metadata => { call.metadata = metadata; } });
         call.response = raw;
         const parsed = MemorySummarySchema.parse(raw);
         engine.completeMemorySummary(job, parsed);
@@ -66,10 +68,12 @@ export async function runGame(engine: GameEngine, client: ModelClient, options: 
         if (error instanceof ModelOutputError) call.response = error.response;
         call.status = "error";
         call.error = error instanceof Error ? error.message : String(error);
+        options.usageSummary?.record(call.metadata);
         save(call);
         throw error;
       }
       call.status = "completed";
+      options.usageSummary?.record(call.metadata);
       save(call);
       summariesGenerated++;
     }
@@ -103,17 +107,20 @@ export async function runGame(engine: GameEngine, client: ModelClient, options: 
       promptsSent++;
       let response: unknown;
       try {
-        response = await client.generate(prompt, { agentId, tick });
+        response = await client.generate(prompt, { agentId, tick,
+          reportMetadata: metadata => { call.metadata = metadata; } });
         call.response = response;
         if (response !== null) entry.response = AgentResponseSchema.parse(response);
       } catch (error) {
         if (error instanceof ModelOutputError) call.response = error.response;
         call.status = "error";
         call.error = error instanceof Error ? error.message : String(error);
+        options.usageSummary?.record(call.metadata);
         save(call);
         throw error;
       }
       call.status = response === null ? "stopped" : "completed";
+      options.usageSummary?.record(call.metadata);
       save(call);
       if (response === null) return result("client_stopped");
     }

@@ -78,9 +78,50 @@ test("system prompt is static across ticks and dynamic sections follow the speci
   assert.match(last.userPrompt, /Bond auction is closed/);
   assert.match(last.userPrompt, /lock: B; deposit progress: 3 \/ 15 min/);
   assert.match(last.userPrompt, /You have 7 liquid Credits\. Total action costs cannot exceed 7/);
-  const headings = ["CLOCK & ROSTER", "YOUR PRIVATE STATE", "LONG-TERM MEMORY", "RECENT TICK LOG", "NEW SINCE LAST TICK", "YOUR TURN"];
+  const headings = ["LONG-TERM MEMORY", "COMPLETED HISTORY", "CLOCK & ROSTER", "YOUR PRIVATE STATE", "CURRENT PRE-TICK ANNOUNCEMENTS", "NEW SINCE LAST TICK", "YOUR TURN"];
   const positions = headings.map(h => last.userPrompt.indexOf(h));
   assert.ok(positions.every((p, i) => p >= 0 && (i === 0 || p > positions[i - 1]!)));
+});
+
+test("players share rules and schema before their distinct trusted identities", () => {
+  const state = fixture();
+  const a = buildAgentPrompt("a", 2, state);
+  const b = buildAgentPrompt("b", 2, state);
+  const split = "\n\nYOUR IDENTITY\n";
+  assert.equal(a.systemPrompt.split(split)[0], b.systemPrompt.split(split)[0]);
+  assert.match(a.systemPrompt.split(split)[0]!, /AgentResponseSchema/);
+  assert.match(a.systemPrompt.split(split)[1]!, /You are A \(agent ID: a\)/);
+  assert.match(b.systemPrompt.split(split)[1]!, /You are B \(agent ID: b\)/);
+  assert.deepEqual(buildAgentPrompt("a", 2, state), a);
+});
+
+test("completed tick blocks append after stable memory while current state changes at the end", () => {
+  const state = fixture();
+  state.reasoningHistory.a = [{ tick: 1, reasoning: "Past belief" }];
+  state.directMessages = [{ ...at(), senderId: "b", recipientId: "a", content: "Past claim" }];
+  state.publicFeed = [{ tick: 2, preTick: true, sequence: 0, type: "foreign_message", content: "New announcement" }];
+  const first = buildAgentPrompt("a", 2, state);
+  const prefix = first.userPrompt.split("=== CLOCK & ROSTER ===")[0]!.trimEnd();
+  assert.ok(first.userPrompt.startsWith("=== LONG-TERM MEMORY ==="));
+  assert.doesNotMatch(prefix, /New announcement/);
+  state.tick = 3;
+  state.agents.a!.walletBalance++;
+  state.reasoningHistory.a.push({ tick: 2, reasoning: "Later belief" });
+  state.publicFeed.push({ tick: 2, sequence: 1, type: "public_message", senderId: "b", content: "Later claim" });
+  const second = buildAgentPrompt("a", 3, state);
+  assert.ok(second.userPrompt.startsWith(prefix));
+  assert.ok(second.userPrompt.indexOf("=== COMPLETED TICK 1 ===") < second.userPrompt.indexOf("=== COMPLETED TICK 2 ==="));
+  const secondPrefix = second.userPrompt.split("=== CLOCK & ROSTER ===")[0]!;
+  assert.match(secondPrefix, /New announcement/);
+  assert.match(secondPrefix, /Later belief/);
+  assert.match(second.userPrompt, /Liquid balance: 26/);
+  // A memory update may deliberately replace the history prefix at rollover.
+  state.tick = 11;
+  state.agents.a!.memoryThroughTick = 10;
+  state.agents.a!.memorySummary = "Compressed memory";
+  const reset = buildAgentPrompt("a", 11, state);
+  assert.match(reset.userPrompt, /Compressed memory/);
+  assert.doesNotMatch(reset.userPrompt, /Past claim|Past belief|Later belief/);
 });
 
 test("log merges channels chronologically, excludes future events, and delta includes only previous tick", () => {

@@ -211,7 +211,7 @@ test("unrelated, unsupported, and malformed databases fail without starting a ne
   assert.throws(() => new SqliteGameStore(path), /Unsupported/);
 });
 
-test("only the current database and checkpoint versions are accepted without rewriting unsupported saves", t => {
+test("unsupported checkpoint and database versions fail without rewriting saves", t => {
   const path = location(t);
   const checkpoint = { version: 4 as const, engine: game().snapshot(), pendingTurn: null };
   let store = new SqliteGameStore(path);
@@ -242,7 +242,7 @@ test("only the current database and checkpoint versions are accepted without rew
     try { assert.equal(db.prepare("PRAGMA user_version").get()!.user_version, version); }
     finally { db.close(); }
   }
-  db = new DatabaseSync(path); db.exec("PRAGMA user_version = 3"); db.close();
+  db = new DatabaseSync(path); db.exec("ALTER TABLE model_calls DROP COLUMN metadata_json; PRAGMA user_version = 3"); db.close();
   store = new SqliteGameStore(path);
   try { assert.deepEqual(store.load(), current); } finally { store.close(); }
 });
@@ -258,6 +258,39 @@ test("invalid model responses are audited and do not resolve or discard the prep
     const engine = GameEngine.fromSnapshot(saved.engine);
     assert.equal((await runGame(engine, idle, { store, maxTicks: 1 })).resolvedTicks, 1);
   } finally { store.close(); }
+});
+
+test("schema 3 inspection is read-only and schema 4 migration preserves pending turns and audit rows", async t => {
+  const path = location(t);
+  let store = new SqliteGameStore(path);
+  await runGame(game(), new ConsoleMockClient(() => {}), { store });
+  const before = store.load();
+  store.close();
+  let db = new DatabaseSync(path);
+  db.exec("ALTER TABLE model_calls DROP COLUMN metadata_json; PRAGMA user_version = 3");
+  const checkpointCount = db.prepare("SELECT count(*) AS n FROM checkpoints").get()!.n;
+  const callCount = db.prepare("SELECT count(*) AS n FROM model_calls").get()!.n;
+  db.close();
+  store = new SqliteGameStore(path, { readOnly: true });
+  assert.deepEqual(store.load(), before);
+  store.close();
+  db = new DatabaseSync(path, { readOnly: true });
+  assert.equal(db.prepare("PRAGMA user_version").get()!.user_version, 3);
+  assert.ok(!db.prepare("PRAGMA table_info(model_calls)").all().some(row => row.name === "metadata_json"));
+  db.close();
+  store = new SqliteGameStore(path);
+  assert.deepEqual(store.load(), before);
+  store.close();
+  db = new DatabaseSync(path, { readOnly: true });
+  assert.equal(db.prepare("PRAGMA user_version").get()!.user_version, 4);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM checkpoints").get()!.n, checkpointCount);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM model_calls").get()!.n, callCount);
+  assert.equal(db.prepare("SELECT metadata_json FROM model_calls LIMIT 1").get()!.metadata_json, null);
+  db.close();
+  // Reopening an already migrated database is idempotent.
+  store = new SqliteGameStore(path);
+  assert.deepEqual(store.load(), before);
+  store.close();
 });
 
 test("CLI creates and resumes the selected file with the same first prompt", t => {

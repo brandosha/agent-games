@@ -90,7 +90,7 @@ function checkResponse(agentId: string, responseJson: unknown, state: GameState)
 }
 ```
 
-`buildAgentPrompt` returns `{ systemPrompt, userPrompt }`. The system prompt stays identical across ticks for a fixed agent identity and archetype. `buildAgentView` exposes the same filtered data for inspection. `AgentActionSchema` and `AgentResponseSchema` provide runtime validation and inferred TypeScript types; Zod's `z.toJSONSchema(AgentResponseSchema)` supplies a JSON Schema for provider adapters.
+`buildAgentPrompt` returns `{ systemPrompt, userPrompt }`. The system prompt stays identical across ticks for a fixed agent identity and archetype. Shared rules and the response schema precede player identity, so different players share the rules prefix. User prompts place long-term memory and immutable completed-tick blocks before the changing clock, current state, and turn request. `buildAgentView` exposes the same filtered data for inspection. `AgentActionSchema` and `AgentResponseSchema` provide runtime validation and inferred TypeScript types; Zod's `z.toJSONSchema(AgentResponseSchema)` supplies a JSON Schema for provider adapters.
 
 State integration conventions:
 
@@ -119,7 +119,7 @@ Set `GEMINI_THINKING_LEVEL=minimal` in `.env` to request minimal thinking. Accep
 
 `src/gemini.ts` sends the private system prompt as `systemInstruction` and that agent's view as the user content, using JSON structured output derived from `AgentResponseSchema`. The adapter converts schema constants to enum values and integer exclusive minima to inclusive minima, while local Zod validation enforces the complete original schema, including string lengths. See Google's [structured-output SDK configuration](https://googleapis.github.io/js-genai/release_docs/interfaces/types.GenerateContentConfig.html#responseJsonSchema).
 
-The SDK uses a two-minute request timeout and up to three attempts for transient HTTP failures. Empty, blocked, truncated, invalid JSON, and structurally invalid responses stop the run without resolving the tick. Failed calls are saved privately in SQLite, including unusable text when available. Resume with the same database to query unanswered agents. The console prints request progress and the final result; private prompts and responses remain in the database. No live API calls run during tests.
+The SDK uses a two-minute request timeout and up to ten attempts for transient HTTP failures, including HTTP 429 rate limits. Exponential backoff starts at five seconds and is capped at sixty seconds between retries. Empty, blocked, truncated, invalid JSON, and structurally invalid responses stop the run without resolving the tick. Failed calls are saved privately in SQLite, including unusable text when available. Resume with the same database to query unanswered agents. The console prints request progress and the final result; private prompts and responses remain in the database. No live API calls run during tests.
 
 ## Game engine and console demo
 
@@ -204,7 +204,7 @@ No API key is needed, no model is queried, and income and actions do not advance
 
 For JSON-only output after building, run `node dist/src/main.js state --player alex --db ./data/experiment.sqlite` directly.
 
-Ticks count continuously from 1 and never reset. `--max-ticks N` runs through Tick N, including that tick, regardless of where the saved game starts. Only the current database schema and checkpoint format are supported. Saved responses, balances, random state, event timing, and pending turns are retained when resuming a current-format save.
+Ticks count continuously from 1 and never reset. `--max-ticks N` runs through Tick N, including that tick, regardless of where the saved game starts. Database schema 3 is automatically upgraded to schema 4 on writable open to add nullable request metadata; read-only inspection supports both schemas without migration. Engine checkpoint format remains version 4, and other versions are rejected. Saved responses, balances, random state, event timing, and pending turns are retained when resuming a current-format save.
 
 New games start with 25 Credits per agent; each survival-fund close requires at least 15 Credits deposited in total. Existing saves retain their recorded balances and deposits. Pending prompts reflect the current private state on resume; already saved responses are retained.
 
@@ -241,3 +241,21 @@ At each tick divisible by ten, the engine captures a separate privacy-filtered s
 These are additional Gemini requests at the boundary. `--max-ticks 10` completes Tick 10 and its summaries before returning. Each summary is saved independently with its audit record. If summarization fails or returns invalid output, the resolved tick and old memory remain intact, detailed records remain saved, and unfinished jobs stay queued. Resume with the same tick target to finish them without repeating actions or completed summaries. Successful summaries replace previous memory; their contents are generated by Gemini and may contain mistakes, while recorded action outcomes remain authoritative.
 
 The console mock never calls Gemini. Scripted clients and manual engine stepping can leave summaries pending for a later Gemini run; there is no raw-JSON fallback. Programmatic clients can implement `ModelClient.summarize`, or pass a `memorySummarizer` function to `runGame`. Pending input snapshots are persisted, so delayed summaries use the observations available at their original boundary rather than future information.
+
+
+## Prompt reuse and request usage
+
+Prompt layout improves the opportunity for provider prefix caching; it does not guarantee a cache hit. Shared rules come first, then trusted identity, long-term memory, and chronological completed history. Current state and pre-tick announcements come last. History is rebuilt deterministically from each player's privacy-filtered view; it is not a replay of exact assistant responses. Memory compression starts a new history prefix at interval boundaries. No padding, cache-creation requests, or cache storage are added.
+
+Gemini request metadata is saved privately in `model_calls.metadata_json` for turns and summaries, including malformed responses when the API supplied usage. Fields include requested model, returned model version, configured thinking level, elapsed milliseconds, input tokens, cached input tokens, output tokens, and thinking tokens. Missing counters are unknown, not zero. Output and thinking counters are separate provider fields. Elapsed time includes any SDK retries; retry counts and server inference time are not measured.
+
+The CLI prints usage totals at run completion or failure. Its cache-read percentage uses only calls that reported both input and cached-input counts, and prints coverage so unreported calls cannot inflate the result. Historical calls have no metadata. Provider cache eligibility, token floors, retention, and pricing still apply; cache support on Gemini models does not establish support for a Gemma endpoint.
+
+To compare visible prefix lengths using saved prepared positions without writing to the game or calling an API:
+
+```sh
+npm run build
+node scripts/prompt-reuse-report.mjs ./data/game4.sqlite
+```
+
+The report compares original saved prompts against the current builder, across players and consecutive turns within an interval with unchanged memory. Counts are characters, not tokens or observed cache hits; historical prompts may contain multiple layouts. Actual cache savings must be assessed from subsequent authorized model calls' usage metadata.

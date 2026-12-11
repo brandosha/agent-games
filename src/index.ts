@@ -11,3 +11,4 @@ export * from "./gemini.js";
 export * from "./inspect.js";
 export * from "./rules.js";
 export * from "./memory.js";
+export * from "./usage.js";

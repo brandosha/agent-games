@@ -7,7 +7,7 @@ const modelCallsTable = `CREATE TABLE model_calls (
   system_prompt TEXT NOT NULL, user_prompt TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('pending', 'completed', 'stopped', 'error')),
   kind TEXT NOT NULL CHECK (kind IN ('turn', 'memory_summary')),
-  response_json TEXT, error TEXT,
+  response_json TEXT, error TEXT, metadata_json TEXT CHECK (metadata_json IS NULL OR json_valid(metadata_json)),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 )`;
@@ -30,7 +30,7 @@ export class SqliteGameStore implements GameStore {
       if (app.application_id !== APPLICATION_ID && (app.application_id !== 0 || tables.length > 0 || version.user_version !== 0)) {
         throw new Error("This database does not belong to agent-games");
       }
-      if (app.application_id === APPLICATION_ID && version.user_version !== 3) throw new Error("Unsupported game database version");
+      if (app.application_id === APPLICATION_ID && ![3, 4].includes(version.user_version)) throw new Error("Unsupported game database version");
       if (!this.readOnly) this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;");
       if (app.application_id === 0) {
         this.db.exec(`BEGIN IMMEDIATE;
@@ -40,8 +40,19 @@ export class SqliteGameStore implements GameStore {
             payload TEXT NOT NULL CHECK (json_valid(payload))
           );
           ${modelCallsTable};
-          PRAGMA application_id = ${APPLICATION_ID}; PRAGMA user_version = 3;
+          PRAGMA application_id = ${APPLICATION_ID}; PRAGMA user_version = 4;
           COMMIT;`);
+      }
+      if (app.application_id === APPLICATION_ID && version.user_version === 3 && !this.readOnly) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          // Recheck under the write lock in case another opener just migrated.
+          const current = this.db.prepare("PRAGMA user_version").get() as { user_version: number };
+          if (current.user_version === 3) {
+            this.db.exec("ALTER TABLE model_calls ADD COLUMN metadata_json TEXT CHECK (metadata_json IS NULL OR json_valid(metadata_json)); PRAGMA user_version = 4;");
+          }
+          this.db.exec("COMMIT");
+        } catch (error) { this.db.exec("ROLLBACK"); throw error; }
       }
       this.revision = this.latestRevision();
     } catch (error) {
@@ -66,12 +77,12 @@ export class SqliteGameStore implements GameStore {
       if (this.latestRevision() !== this.revision) throw new Error("Game database changed in another process; reload before continuing");
       const result = this.db.prepare("INSERT INTO checkpoints (payload) VALUES (?)").run(payload);
       if (call) {
-        this.db.prepare(`INSERT INTO model_calls (id, agent_id, tick, system_prompt, user_prompt, status, response_json, error, kind)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        this.db.prepare(`INSERT INTO model_calls (id, agent_id, tick, system_prompt, user_prompt, status, response_json, error, kind, metadata_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET status = excluded.status, response_json = excluded.response_json,
-            error = excluded.error, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`)
+            error = excluded.error, metadata_json = excluded.metadata_json, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`)
           .run(call.id, call.agentId, call.tick, call.prompt.systemPrompt, call.prompt.userPrompt,
-            call.status, JSON.stringify(call.response) ?? null, call.error, call.kind);
+            call.status, JSON.stringify(call.response) ?? null, call.error, call.kind, JSON.stringify(call.metadata) ?? null);
       }
       this.db.exec("COMMIT");
       this.revision = Number(result.lastInsertRowid);

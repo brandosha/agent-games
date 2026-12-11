@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { loadEnvFile } from "node:process";
 import { GeminiClient, DEFAULT_GEMINI_MODEL } from "./gemini.js";
 import { inspectPlayerState } from "./inspect.js";
+import { ModelUsageSummary } from "./usage.js";
 
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -78,6 +79,7 @@ All game progress is saved to SQLite.`);
   if (values.resume !== undefined && !existsSync(path)) throw new Error(`Cannot resume: database does not exist: ${path}`);
   if (values.resume === undefined) mkdirSync(dirname(path), { recursive: true });
   const store = new SqliteGameStore(path);
+  const usageSummary = new ModelUsageSummary();
   try {
     const saved = store.load();
     if (values.resume !== undefined && !saved) throw new Error(`Cannot resume: database has no saved game: ${path}`);
@@ -91,9 +93,10 @@ All game progress is saved to SQLite.`);
     }
     console.error(`${saved ? "Resuming" : "Saving"} game: ${path}`);
     if (gemini) console.error(`Using Gemini model: ${gemini.model}; thinking level: ${gemini.thinkingLevel?.toLowerCase() ?? "model default"}`);
-    const result = await runGame(engine, client, { store, maxTicks });
+    const result = await runGame(engine, client, { store, maxTicks, usageSummary });
     if (!values.mock) console.error(`Run ended: ${result.reason}; ${result.resolvedTicks} ticks resolved; ${result.promptsSent} turn prompts sent; ${result.summariesGenerated} memory summaries; winner: ${result.winnerId ?? "none"}`);
   } finally {
+    if (!values.mock && usageSummary.calls > 0) console.error(usageSummary.format());
     store.close();
   }
 }

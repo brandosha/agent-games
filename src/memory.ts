@@ -2,10 +2,11 @@ import { z } from "zod";
 import type { AgentId, GameState } from "./types.js";
 import type { PromptPayload } from "./prompt.js";
 import { buildAgentView } from "./view.js";
+import type { ModelUsageContext } from "./usage.js";
 
 export const MemorySummarySchema = z.object({ summary: z.string().trim().min(1).max(6000) });
 export interface MemorySummaryJob { agentId: AgentId; throughTick: number; source: string }
-export interface MemorySummaryContext { agentId: AgentId; tick: number }
+export interface MemorySummaryContext extends ModelUsageContext { agentId: AgentId; tick: number }
 export type MemorySummarizer = (prompt: PromptPayload, context: MemorySummaryContext) => Promise<unknown>;
 
 export function createMemorySummaryJob(agentId: AgentId, state: GameState): MemorySummaryJob {
