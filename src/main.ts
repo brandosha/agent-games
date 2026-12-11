@@ -66,7 +66,7 @@ All game progress is saved to SQLite.`);
   if (values.model !== undefined && !values.model.trim()) throw new Error("--model must not be empty");
   if (!values.mock && existsSync(".env")) loadEnvFile();
   const gemini = values.mock ? null : new GeminiClient(values.model === undefined ? {} : { model: values.model });
-  const client: ModelClient = gemini ? { async generate(prompt, context) {
+  const client: ModelClient = gemini ? { promptOptions: gemini.promptOptions, async generate(prompt, context) {
     console.error(`Querying ${context.agentId}: tick ${context.tick}`);
     return gemini.generate(prompt, context);
   }, async summarize(prompt, context) {
@@ -88,7 +88,7 @@ All game progress is saved to SQLite.`);
       const tick = engine.injectForeignMessage(foreignMessage, {
         deferToNextTick: saved?.pendingTurn?.prompts.some(entry => entry.response !== null) ?? false,
       });
-      store.save({ version: 4, engine: engine.snapshot(), pendingTurn: saved?.pendingTurn ?? null });
+      store.save({ version: 6, engine: engine.snapshot(), pendingTurn: saved?.pendingTurn ?? null });
       console.error(`Foreign Message queued for Tick ${tick}.`);
     }
     console.error(`${saved ? "Resuming" : "Saving"} game: ${path}`);

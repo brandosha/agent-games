@@ -1,5 +1,5 @@
 import { GameEngine } from "./engine.js";
-import { buildAgentPrompt, type PromptPayload } from "./prompt.js";
+import { buildAgentPrompt, type PromptPayload, type PromptOptions } from "./prompt.js";
 import type { AgentId } from "./types.js";
 import { randomUUID } from "node:crypto";
 import { AgentResponseSchema } from "./schema.js";
@@ -9,6 +9,7 @@ import type { ModelUsageContext, ModelUsageSummary } from "./usage.js";
 
 export interface ModelContext extends ModelUsageContext { agentId: AgentId; tick: number }
 export interface ModelClient {
+  readonly promptOptions?: PromptOptions;
   /** Return null to stop without resolving the tick, after other in-flight queries settle. */
   generate(prompt: PromptPayload, context: ModelContext): Promise<unknown>;
   summarize?: MemorySummarizer;
@@ -41,12 +42,12 @@ export async function runGame(engine: GameEngine, client: ModelClient, options: 
   if (!(maxTicks > 0) || (maxTicks !== Infinity && !Number.isSafeInteger(maxTicks))) throw new Error("maxTicks must be a positive integer");
   let resolvedTicks = 0, promptsSent = 0, summariesGenerated = 0;
   const saved = options.store?.load();
-  if (saved && JSON.stringify(GameCheckpointSchema.parse({ version: 4, engine: engine.snapshot(), pendingTurn: null }).engine) !== JSON.stringify(saved.engine)) {
+  if (saved && JSON.stringify(GameCheckpointSchema.parse({ version: 6, engine: engine.snapshot(), pendingTurn: null }).engine) !== JSON.stringify(saved.engine)) {
     throw new Error("Engine does not match saved game; restore it with GameEngine.fromSnapshot before continuing");
   }
   let pendingTurn: PendingTurn | null = saved?.pendingTurn ?? null;
   const save = (call?: ModelCall) => {
-    if (options.store) options.store.save({ version: 4, engine: engine.snapshot(), pendingTurn }, call);
+    if (options.store) options.store.save({ version: 6, engine: engine.snapshot(), pendingTurn }, call);
   };
   if (!saved) save();
   const summarize = options.memorySummarizer ?? client.summarize?.bind(client);
@@ -96,13 +97,13 @@ export async function runGame(engine: GameEngine, client: ModelClient, options: 
     const { tick } = engine.state;
     if (!pendingTurn) {
       const order = engine.shuffledAgentIds();
-      pendingTurn = { order, prompts: order.map(agentId => ({ agentId, prompt: buildAgentPrompt(agentId, tick, engine.state), response: null })) };
+      pendingTurn = { order, prompts: order.map(agentId => ({ agentId, prompt: buildAgentPrompt(agentId, tick, engine.state, client.promptOptions), response: null })) };
       save();
     } else {
       // Include newly injected messages and current private state without discarding collected responses.
       let refreshed = false;
       for (const entry of pendingTurn.prompts) {
-        const prompt = buildAgentPrompt(entry.agentId, tick, engine.state);
+        const prompt = buildAgentPrompt(entry.agentId, tick, engine.state, client.promptOptions);
         if (entry.prompt.systemPrompt !== prompt.systemPrompt || entry.prompt.userPrompt !== prompt.userPrompt) {
           entry.prompt = prompt;
           refreshed = true;

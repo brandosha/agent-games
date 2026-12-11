@@ -14,10 +14,12 @@ function publicEvent(e: PublicEvent): PublicEvent {
     case "public_message": return { ...s, type: e.type, senderId: e.senderId, content: e.content };
     case "foreign_message": return { ...s, type: e.type, content: e.content };
     case "auction_closed": return { ...s, type: e.type, winningPrice: e.winningPrice };
+    case "auction_opened": return { ...s, type: e.type, minimumBid: e.minimumBid, payout: e.payout };
     case "petition_created": return { ...s, type: e.type, petitionId: e.petitionId, petitionerId: e.petitionerId, targetId: e.targetId, reason: e.reason };
     case "petition_signed": return { ...s, type: e.type, petitionId: e.petitionId, signerId: e.signerId };
     case "petition_executed": return { ...s, type: e.type, petitionId: e.petitionId, petitionerId: e.petitionerId, targetId: e.targetId, creditsSeized: e.creditsSeized, bondsSeized: e.bondsSeized };
-    case "funds_revealed": return { ...s, type: e.type, totalA: e.totalA, totalB: e.totalB, backersA: [...e.backersA], backersB: [...e.backersB], eliminatedIds: [...e.eliminatedIds] };
+    case "fund_revealed": return { ...s, type: e.type, total: e.total,
+      ...(e.losingContribution === undefined ? {} : { losingContribution: e.losingContribution }), contributorIds: [...e.contributorIds], eliminatedIds: [...e.eliminatedIds] };
     default: throw new Error("Unknown public event type");
   }
 }
@@ -40,7 +42,7 @@ export function buildAgentView(agentId: AgentId, tick: number, state: GameState,
   const aliveIds = Object.keys(state.agents).filter(id => state.agents[id]?.status === "ALIVE").sort();
   const eliminatedIds = Object.keys(state.agents).filter(id => state.agents[id]?.status === "ELIMINATED").sort();
   const publicFeed = state.publicFeed.filter(e => prior(e) ||
-    (e.type === "funds_revealed" && e.tick === start - 1)).map(publicEvent).sort(chronological);
+    (e.type === "fund_revealed" && e.tick === start - 1)).map(publicEvent).sort(chronological);
   const activePetitions: PetitionView[] = state.petitions
     .filter(p => p.createdTick >= start && p.createdTick <= tick && p.status === "ACTIVE")
     .map(p => ({ id: p.id, petitionerId: p.petitionerId, targetId: p.targetId, reason: p.reason, signatures: [...p.signatures] }));
@@ -65,10 +67,12 @@ export function buildAgentView(agentId: AgentId, tick: number, state: GameState,
   const privateEvents = (state.privateEvents[agentId] ?? []).filter(e => historyVisible(e) || (e.tick === tick && e.preTick === true))
     .map(e => ({ ...stamp(e), kind: e.kind, creditsDelta: e.creditsDelta, bondsDelta: e.bondsDelta, petitionId: e.petitionId })).sort(chronological);
   return {
+    startingBalances: Object.fromEntries(Object.keys(state.agents).map(id => [id, state.startingBalances[id]!])),
+    bondAuction: { minimumBid: state.bondAuction.minimumBid, payout: state.bondAuction.payout },
     clock: { tick, phaseName: phases[(tick - 1) % 5]!, aliveIds, eliminatedIds, petitionMajority: Math.floor(aliveIds.length / 2) + 1 },
     self: { id: agentId, walletBalance: agent.walletBalance, holdsBond: agent.holdsBond,
       escrowBid: agent.escrowBid === null ? null : { amount: agent.escrowBid.amount, tickPlaced: agent.escrowBid.tickPlaced },
-      survivalFund: { choice: agent.survivalFund.choice, deposited: agent.survivalFund.deposited }, memorySummary: agent.memorySummary, memoryThroughTick: agent.memoryThroughTick },
+      survivalFund: { deposited: agent.survivalFund.deposited }, memorySummary: agent.memorySummary, memoryThroughTick: agent.memoryThroughTick },
     publicFeed, activePetitions, privateDms, groupChats, ownTransactions,
     actionHistory, reasoningHistory, privateEvents,
     lastTickResults: {

@@ -34,6 +34,7 @@ export interface GeminiClientOptions {
 }
 
 export class GeminiClient implements ModelClient {
+  readonly promptOptions = { nativeStructuredOutput: true } as const;
   readonly model: string;
   readonly thinkingLevel: ThinkingLevel | undefined;
   private readonly request: (params: GenerateContentParameters) => Promise<GenerateContentResponse>;

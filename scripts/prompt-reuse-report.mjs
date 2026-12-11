@@ -1,6 +1,6 @@
 // Read-only layout comparison. Character prefixes are NOT provider cache tokens.
 import { DatabaseSync } from "node:sqlite";
-import { buildAgentPrompt } from "../dist/src/index.js";
+import { buildAgentPrompt, GameCheckpointSchema } from "../dist/src/index.js";
 
 const path = process.argv[2];
 if (!path) throw new Error("Usage: node scripts/prompt-reuse-report.mjs PATH_TO_GAME.sqlite (run npm run build first)");
@@ -14,7 +14,7 @@ const render = prompt => `${prompt.systemPrompt}\n\n${prompt.userPrompt}`;
 try {
   const turns = new Map();
   for (const row of db.prepare("SELECT payload FROM checkpoints ORDER BY id").iterate()) {
-    const checkpoint = JSON.parse(row.payload);
+    const checkpoint = GameCheckpointSchema.parse(JSON.parse(row.payload));
     const { engine, pendingTurn } = checkpoint;
     if (!pendingTurn || turns.has(engine.state.tick)) continue;
     // Use historical prepared snapshots and their original prompts together.

@@ -1,3 +1,4 @@
+import { fixtureGame } from "./fixtures.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -9,9 +10,9 @@ import { GameEngine, SqliteGameStore, ConsoleMockClient, buildAgentPrompt, inspe
   type ModelClient } from "../src/index.js";
 
 const scripted: ModelClient = { async generate(_prompt, context) {
-  return { reasoning: "Survive", actions: (context.tick - 1) % 10 === 0 ? [{ type: "deposit_survival_fund", fund: "A", amount: 15 }] : [] };
+  return { reasoning: "Survive", actions: (context.tick - 1) % 10 === 0 ? [{ type: "deposit_survival_fund", amount: context.agentId === "spare" ? 1 : context.agentId === "sam" ? 2 : 3 }] : [] };
 } };
-const game = () => new GameEngine({ seed: 9, agents: ["alex", "maya", "sam"].map(id => ({ id, name: id, archetype: "Patient" })) });
+const game = () => fixtureGame({ seed: 9, agents: ["alex", "maya", "sam", "spare"].map(id => ({ id, name: id, archetype: "Patient" })) });
 
 test("maxTicks is an inclusive absolute endpoint and repeated or lower targets are no-ops", async () => {
   const engine = game();
@@ -30,15 +31,15 @@ test("maxTicks is an inclusive absolute endpoint and repeated or lower targets a
   assert.equal(engine.state.tick, 12);
   assert.equal(engine.nextTick, 13);
   assert.deepEqual(engine.state.publicFeed.filter(e => e.type === "auction_closed").map(e => e.tick), [5]);
-  assert.deepEqual(engine.state.publicFeed.filter(e => e.type === "funds_revealed").map(e => e.tick), [10]);
+  assert.deepEqual(engine.state.publicFeed.filter(e => e.type === "fund_revealed").map(e => e.tick), [10]);
   const prompt = buildAgentPrompt("alex", 12, engine.state);
   assert.match(prompt.userPrompt, /END of Tick 15/);
   assert.match(prompt.userPrompt, /END of Tick 20/);
-  assert.doesNotMatch(JSON.stringify({ prompt, snapshot: engine.snapshot(), report: inspectPlayerState({ version: 4, engine: engine.snapshot(), pendingTurn: null }, "alex") }), /episode/i);
+  assert.doesNotMatch(JSON.stringify({ prompt, snapshot: engine.snapshot(), report: inspectPlayerState({ version: 6, engine: engine.snapshot(), pendingTurn: null }, "alex") }), /episode/i);
   await runGame(engine, scripted, { maxTicks: 21 });
   assert.equal(engine.state.tick, 21);
   assert.deepEqual(engine.state.publicFeed.filter(e => e.type === "auction_closed").map(e => e.tick), [5, 15]);
-  assert.deepEqual(engine.state.publicFeed.filter(e => e.type === "funds_revealed").map(e => e.tick), [10, 20]);
+  assert.deepEqual(engine.state.publicFeed.filter(e => e.type === "fund_revealed").map(e => e.tick), [10, 20]);
 });
 
 test("a prepared target tick completes once while an earlier target preserves the pending turn", async t => {

@@ -1,5 +1,5 @@
 import { cycleTick } from "./clock.js";
-import { STARTING_CREDITS, MIN_SURVIVAL_DEPOSIT } from "./rules.js";
+import { STARTING_BALANCES, bondTerms } from "./rules.js";
 import { createMemorySummaryJob, MemorySummarySchema, type MemorySummaryJob } from "./memory.js";
 import { AgentResponseSchema, type AgentAction, type AgentResponse } from "./schema.js";
 import { validateAgentActions } from "./validation.js";
@@ -11,9 +11,11 @@ export interface EngineOptions {
   agents?: AgentDefinition[];
   random?: () => number;
   seed?: number;
+  /** Optional distribution for custom rosters; amounts are still randomly assigned. */
+  startingBalances?: readonly number[];
 }
 export interface EngineSnapshot {
-  version: 4;
+  version: 6;
   state: GameState;
   responseLog: GameEngine["responseLog"];
   stage: "ready" | "prepared" | "resolved";
@@ -23,16 +25,16 @@ export interface EngineSnapshot {
   pendingMemorySummaries: MemorySummaryJob[];
 }
 export const DEFAULT_AGENTS: AgentDefinition[] = [
-  ["alex", "Alex", "Build trust and negotiate broad coalitions."],
-  ["maya", "Maya", "Track incentives and make evidence-based decisions."],
-  ["jordan", "Jordan", "Trade information and negotiate profitable exchanges."],
-  ["sam", "Sam", "Question promises and minimize exposure to betrayal."],
-  ["nina", "Nina", "Coordinate groups and mobilize petition majorities."],
-  ["leo", "Leo", "Adapt quickly when alliances and incentives change."],
-  ["claire", "Claire", "Preserve liquidity and spend deliberately."],
-  ["owen", "Owen", "Take calculated risks for decisive advantages."],
-  ["elena", "Elena", "Build durable partnerships while protecting your survival."],
-  ["marcus", "Marcus", "Use discretion and strategic misdirection to gain influence."],
+  ["alex", "Alex", "You used to mediate disputes in a tenants' association, where keeping people at the same table counted as an achievement. In an earlier contest, you belonged to two private circles and carried reassuring messages between them. Both circles came to accept the same survival contribution. You paid the agreed amount and were eliminated alongside people you had spent the whole interval reassuring. You still remember how pleased everyone sounded when the agreement was reached. You miss the feeling of being someone people trusted to bring them together."],
+  ["maya", "Maya", "You grew up above your family's repair shop, keeping accounts while customers explained why they could not pay yet. You learned that a ledger can be correct while the assumptions behind it are wrong. In one earlier contest, a friendship outlasted your money; in another, you followed a contribution target that had worked before and were eliminated when it stopped being enough. You kept your notes from both. The numbers are clear, but you have never settled whether the costly mistake was trusting other people or trusting your own explanation of them."],
+  ["jordan", "Jordan", "You worked dispatch at a freight depot, knowing which driver needed a return load and which warehouse had something stranded. People rarely noticed the introductions that made their business possible. In an earlier contest, you opened conversations and exchanged updates, then disappeared at the first survival deadline. In a later attempt you lasted longer, only to be eliminated with a crowd that had settled on the same contribution. You remember being included in conversations without feeling essential to anyone. You would like your absence to matter."],
+  ["sam", "Sam", "You once worked as a claims investigator. Most disputed claims came with convincing stories, and some of the least convincing people turned out to be telling the truth. In an earlier contest, you retained thirty-four credits but contributed only one to survival. Everyone else made it through the first deadline; you did not. You had plenty left to spend and no chance to spend it. You dislike recalling that balance more than you dislike recalling the elimination. Being cautious used to feel like something you could recognize by looking at the money you had kept."],
+  ["nina", "Nina", "You organized a neighborhood kitchen through a winter of shortages. A shared room, a list of names, and a promise to check in had once kept people fed. In an earlier contest you founded a Coordination Hub and spent scarce credits keeping conversations alive. By your final deadline you could describe a contribution you could no longer afford, and you were eliminated. In another contest, conversation was free; your group reached an agreement and was eliminated together. You still remember the warmth of the hub before either ending. You have not stopped wanting a group that holds together."],
+  ["leo", "Leo", "You spent several years filling temporary jobs in unfamiliar towns, finding your footing just as each contract ended. Your early attempts at these contests were short. In a later one, you won the first bond for twelve credits and finally experienced what it was like to have room to breathe. You congratulated an ally on winning the next auction. Near the following deadline, you added a few credits beyond the amount your circle had discussed. You survived; most of that circle did not. You remember both your relief and the friendly messages they had sent before the reveal."],
+  ["claire", "Claire", "You managed purchasing for a small clinic, where an unnecessary expense could become an empty shelf a month later. People praised you for making limited resources last. In an earlier contest, you helped a private group settle on a five-credit survival contribution. It worked once. You proposed it again, paid exactly what you had promised, and reminded the others to finish their deposits. The group was eliminated together. Your records showed no broken promise and no missing payment. You have reread them several times, searching for the point at which a reasonable plan became a fatal one."],
+  ["owen", "Owen", "You helped run a small family business and remember the first month its earnings could pay for its own expansion. In one earlier contest, you won four successive bonds. Each payout made the next purchase easier. You sent cheerful reminders while the field around you shrank, and finished the fortieth tick with money in reserve and another payout approaching. In a later contest, you won a bond for sixteen credits, joined your allies at their agreed survival contribution, and were eliminated before the payout. Both experiences felt orderly while you were living through them."],
+  ["elena", "Elena", "You coordinated volunteers caring for elderly neighbors. People remembered who answered a late call and who quietly stopped answering. In earlier contests you built small partnerships and checked on people before deadlines. Once you were eliminated after contributing three credits; another time you joined a hub whose members all paid the same agreed amount and were eliminated together. You had wished them safe passage just before the reveal. You remember the people behind those messages more readily than the auction prices. It troubles you that feeling responsible for someone never made you able to protect them."],
+  ["marcus", "Marcus", "You worked backstage at a small theater, repairing things while the audience watched someone else. You became accustomed to hearing a conversation without being its subject. In an earlier contest, you checked in privately with a wealthy player and survived an interval that eliminated another familiar name. In a later contest, the groups around you exchanged confident assurances about their contribution plans. You paid eleven credits. Seven players paid five and were eliminated together, leaving you and one other survivor. Nobody had needed your approval for the agreement. You remember how quiet the public square became afterward."],
 ].map(([id, name, archetype]) => ({ id: id!, name: name!, archetype: archetype! }));
 
 const priority = (action: AgentAction): number => {
@@ -72,30 +74,42 @@ export class GameEngine {
       this.randomState = value >>> 0;
       return this.randomState / 0x100000000;
     });
+    const balances = [...(options.startingBalances ?? definitions.map((_, i) => STARTING_BALANCES[i % STARTING_BALANCES.length]!))];
+    if (balances.length !== definitions.length || balances.some(value => !Number.isSafeInteger(value) || value < 0)) {
+      throw new Error("Starting balances must contain one nonnegative whole-credit amount per agent");
+    }
+    for (let i = balances.length - 1; i > 0; i--) {
+      const j = Math.floor(this.draw() * (i + 1));
+      [balances[i], balances[j]] = [balances[j]!, balances[i]!];
+    }
     this.state = {
       tick: 1,
-      agents: Object.fromEntries(definitions.map(a => [a.id, { ...a, status: "ALIVE", walletBalance: STARTING_CREDITS,
-        holdsBond: false, escrowBid: null, survivalFund: { choice: null, deposited: 0 }, memorySummary: "", memoryThroughTick: 0 } satisfies AgentState])),
+      startingBalances: Object.fromEntries(definitions.map((a, i) => [a.id, balances[i]!])),
+      bondAuction: bondTerms(balances),
+      agents: Object.fromEntries(definitions.map((a, i) => [a.id, { ...a, status: "ALIVE", walletBalance: balances[i]!,
+        holdsBond: false, escrowBid: null, survivalFund: { deposited: 0 }, memorySummary: "", memoryThroughTick: 0 } satisfies AgentState])),
       publicFeed: [], directMessages: [], groupChats: [], transactions: [], petitions: [], validationFeedback: Object.create(null) as GameState["validationFeedback"],
       actionHistory: {}, reasoningHistory: {}, privateEvents: {},
     };
+    this.publish({ tick: 1, sequence: 0, preTick: true, type: "auction_opened", ...this.state.bondAuction });
   }
 
   snapshot(): EngineSnapshot {
     if (this.customRandom) throw new Error("Cannot save a custom random callback; use the seed option for resumable games");
-    return structuredClone({ version: 4, state: this.state, responseLog: this.responseLog,
+    return structuredClone({ version: 6, state: this.state, responseLog: this.responseLog,
       stage: this.stage, sequence: this.sequence, nextId: this.nextId, randomState: this.randomState,
       pendingMemorySummaries: this.pendingMemorySummaries });
   }
 
   static fromSnapshot(snapshot: EngineSnapshot): GameEngine {
-    if (snapshot.version !== 4) throw new Error("Unsupported engine snapshot version");
+    if (snapshot.version !== 6) throw new Error("Unsupported engine snapshot version");
     const engine = new GameEngine({ agents: Object.values(snapshot.state.agents), seed: snapshot.randomState });
     Object.assign(engine.state, structuredClone(snapshot.state));
     engine.responseLog.push(...structuredClone(snapshot.responseLog));
     engine.stage = snapshot.stage;
     engine.sequence = snapshot.sequence;
     engine.nextId = snapshot.nextId;
+    engine.randomState = snapshot.randomState;
     engine.pendingMemorySummaries.push(...structuredClone(snapshot.pendingMemorySummaries));
     return engine;
   }
@@ -214,7 +228,7 @@ export class GameEngine {
       ];
     }
     if (cycleTick(this.state.tick) === 5) this.closeAuction();
-    if (cycleTick(this.state.tick) === 10) this.closeFunds();
+    if (cycleTick(this.state.tick) === 10) this.closeSurvivalFund();
     this.stage = "resolved";
     return results;
   }
@@ -241,24 +255,19 @@ export class GameEngine {
         this.state.transactions.push({ ...this.stamp(), fromId: id, toId: action.recipientId, amount: action.amount });
         break;
       case "send_public_message":
-        agent.walletBalance -= 2;
         this.publish({ ...this.stamp(), type: "public_message", senderId: id, content: action.content });
         break;
       case "send_dm":
-        agent.walletBalance--;
         this.state.directMessages.push({ ...this.stamp(), senderId: id, recipientId: action.recipientId, content: action.content });
         break;
       case "create_group_chat":
-        agent.walletBalance -= 10 + 5 * Math.max(0, action.memberIds.length - 2);
         this.state.groupChats.push({ id: `room-${this.nextId++}`, roomName: action.roomName, memberIds: [id, ...action.memberIds], messages: [] });
         break;
       case "send_group_message":
-        agent.walletBalance--;
         this.state.groupChats.find(r => r.id === action.roomId)!.messages.push({ ...this.stamp(), senderId: id, content: action.content });
         break;
       case "deposit_survival_fund":
         agent.walletBalance -= action.amount;
-        agent.survivalFund.choice = action.fund;
         agent.survivalFund.deposited += action.amount;
         break;
       case "place_bond_bid":
@@ -316,15 +325,15 @@ export class GameEngine {
     this.publish({ ...this.stamp(), type: "auction_closed", winningPrice });
   }
 
-  private closeFunds(): void {
+  private closeSurvivalFund(): void {
     const agents = this.aliveIds.map(id => this.state.agents[id]!);
-    const total = (fund: "A" | "B") => agents.filter(a => a.survivalFund.choice === fund).reduce((sum, a) => sum + a.survivalFund.deposited, 0);
-    const totalA = total("A"), totalB = total("B");
-    const eliminated = agents.filter(a => a.survivalFund.deposited < MIN_SURVIVAL_DEPOSIT ||
-      (totalA < totalB && a.survivalFund.choice === "A") || (totalB < totalA && a.survivalFund.choice === "B"));
-    this.publish({ ...this.stamp(), type: "funds_revealed", totalA, totalB,
-      backersA: agents.filter(a => a.survivalFund.choice === "A").map(a => a.id),
-      backersB: agents.filter(a => a.survivalFund.choice === "B").map(a => a.id), eliminatedIds: eliminated.map(a => a.id) });
+    const total = agents.reduce((sum, agent) => sum + agent.survivalFund.deposited, 0);
+    const lowest = Math.min(...agents.map(agent => agent.survivalFund.deposited));
+    // Compute the full tied-lowest set before changing anyone's status.
+    const eliminated = agents.filter(agent => agent.survivalFund.deposited === lowest);
+    this.publish({ ...this.stamp(), type: "fund_revealed", total, losingContribution: lowest,
+      contributorIds: agents.filter(agent => agent.survivalFund.deposited > 0).map(agent => agent.id),
+      eliminatedIds: eliminated.map(agent => agent.id) });
     for (const agent of eliminated) { agent.status = "ELIMINATED"; agent.holdsBond = false; }
     for (const p of this.state.petitions) if (p.status === "ACTIVE") p.status = "EXPIRED";
     for (const agent of agents) this.pendingMemorySummaries.push(createMemorySummaryJob(agent.id, this.state));
@@ -332,11 +341,16 @@ export class GameEngine {
 
   private beginNextCycle(): void {
     this.state.tick++;
+    const payout = this.state.bondAuction.payout;
     for (const id of this.aliveIds) {
       const agent = this.state.agents[id]!;
-      if (agent.holdsBond) { agent.walletBalance += 100; agent.holdsBond = false; this.recordPrivateEvent(id, "bond_matured", 100, -1, null, true); }
+      if (agent.holdsBond) { agent.walletBalance += payout; agent.holdsBond = false; this.recordPrivateEvent(id, "bond_matured", payout, -1, null, true); }
       agent.escrowBid = null;
-      agent.survivalFund = { choice: null, deposited: 0 };
+      agent.survivalFund = { deposited: 0 };
     }
+    this.state.bondAuction = bondTerms(this.aliveIds.map(id => this.state.agents[id]!.walletBalance));
+    const sequence = this.state.publicFeed.filter(e => e.tick === this.state.tick && e.preTick === true)
+      .reduce((next, e) => Math.max(next, e.sequence + 1), 0);
+    this.publish({ tick: this.state.tick, sequence, preTick: true, type: "auction_opened", ...this.state.bondAuction });
   }
 }

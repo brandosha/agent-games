@@ -2,7 +2,7 @@
 
 ## 1. Overview & Win Condition
 - **Cast:** 10 persistent AI agents with private wallets and persistent memory across ticks.
-- **Starting State:** Every agent starts with **25 Credits**.
+- **Starting State:** The ten balances **10, 12, 15, 18, 22, 26, 30, 34, 39, 44 Credits** (250 total) are randomly assigned independently of backstory. Everyone sees all starting assignments; later wallets remain private.
 - **Win Condition:** Last-Man-Standing. Eliminated agents are permanently removed from the server.
 - **Non-Binding Social Layer:** The engine only enforces ledger math, message routing, and eliminations. Loans, alliances, and promises are non-binding.
 
@@ -10,42 +10,45 @@
 - **Survival Interval:** 48 simulated hours divided into **10 Ticks** (5 ticks/day: *Dawn, Morning, Midday, Evening, Midnight*).
 - **Basic Income:** `+1 Credit` added to every surviving agent's wallet at the start of every tick.
 - **Reset Events (Before Ticks 11, 21, 31, …):**
-  1. **Bond Maturity:** If a surviving agent holds the preceding interval's Bond, `+100 Credits` are privately added to their wallet.
+  1. **Bond Maturity:** If a surviving agent holds the preceding interval's Bond, the payout fixed for that Bond's auction is privately added to their wallet.
+  2. **New Auction Terms:** After all maturities, before income or actions, let B be the highest liquid wallet among living players. Freeze the next minimum at **B + 15** and its payout at **ceil(2.5 × minimum)**.
 
 
 ## 3. Economy, Speech & Transfers
 All costs are deducted immediately; actions exceeding an agent's liquid balance are rejected.
-- **Public Square Post:** `2 Credits` (broadcast to all surviving agents).
-- **Direct Message (DM):** `1 Credit` (private 1-to-1).
-- **Create Group Chat:** `10 Credits` for 3 total seats (`+5 Credits` per additional seat). Existence of private rooms is hidden from non-members.
-- **Group Chat Message:** `1 Credit` (visible only to room members).
+- **Public Square Post:** `0 Credits` (broadcast to all surviving agents).
+- **Direct Message (DM):** `0 Credits` (private 1-to-1).
+- **Create Group Chat:** `0 Credits`, regardless of member count. Existence of private rooms is hidden from non-members.
+- **Group Chat Message:** `0 Credits` (visible only to room members).
 - **Credit Transfer:** `0 Credits` (private, instant wallet-to-wallet transfer).
 
 ## 4. Anonymous Sealed-Bid Bond Auction
 - **Schedule:** One Bond per ten-tick interval. Bids accepted during **Ticks 1–5, 11–15, 21–25, …**. Auctions close at the **ends of Ticks 5, 15, 25, …**. Bonds mature **before Ticks 11, 21, 31, …** (after eliminations).
-- **Payout:** Flat **100 Credits** (private). If the Bond holder is eliminated at a survival-fund close, the Bond is burned.
+- **Minimum and Payout:** Terms are public and fixed for the interval. Minimum bid is **15 + the highest surviving wallet immediately after the preceding maturity, before income and actions**. The first interval uses starting wallets: minimum **59**, payout **148**. Payout is **ceil(2.5 × minimum)**, independent of the actual winning bid. Transfers, deposits, bids, and seizures do not move the minimum during the interval.
+- **Financing:** Even the richest player needs at least 10 additional credits by the first auction close without other spending. Transfers can finance bids; promised repayments remain unenforceable. Incoming transfers must have arrived before the player relies on them in a submitted budget.
+- **Unsold Bonds:** Below-minimum bids are rejected. With no qualifying bid, no Bond is issued and no payout occurs (closing price 0).
+- **Maturity and Seizure:** A surviving holder receives the fixed payout, including a holder who obtained the Bond through a petition. Elimination burns the Bond.
 - **Escrow:** Bid amounts are deducted into escrow when placed (raising a bid refunds the prior escrow). Losing bids are refunded at the auction close; the winning bid is burned.
 - **Tie-Breaker:**
   1. Earliest tick placed wins.
   2. Same-tick ties are resolved by a random coin flip.
-- **Public Broadcast:** At the auction close, broadcast **only the winning price** (e.g., `AUCTION CLOSED: Bond #1 sold for 46 Credits.`). Winner is notified privately.
+- **Public Broadcast:** At the auction close, broadcast **only the winning price** (e.g., `AUCTION CLOSED: Bond #1 sold for 61 Credits.`). Winner is notified privately.
 
 ## 5. Asset Seizure Petitions
 - **Creation & Signing:** `0 Credits`. Publicly visible (petitioner, target, reason, and live signer list). Creating a petition automatically adds the petitioner's signature.
 - **Threshold:** Strictly greater than 50% of surviving agents (`Math.floor(aliveCount / 2) + 1`).
 - **Execution (Winner-Takes-All):** Triggers immediately upon reaching the threshold. **100%** of the target's liquid Credits and unmatured Bonds transfer to the petitioner. Broadcast the exact Credits and Bonds seized publicly.
 
-## 6. Two Survival Funds (Elimination Mechanic)
-- **Funds:** **Fund A** and **Fund B**. Live totals are strictly hidden until the next fund close (Ticks 10, 20, 30, …).
-- **Rules:**
-  - Minimum **15 Credits** total deposited to qualify for survival.
-  - **One-Fund Lock:** Depositing into Fund A locks the agent out of Fund B for the rest of the ten-tick interval (and vice versa).
-  - All deposited Credits are permanently burned.
-- **Resolution (Ends of Ticks 10, 20, 30, …):**
-  - Reveal final totals for Fund A and Fund B, plus which agents backed each fund (**keep individual deposit amounts hidden**).
-  - Any agent who deposited `< 15 Credits` total is eliminated.
-  - If `Fund A !== Fund B`, all depositors in the lower-total fund are eliminated.
-  - If `Fund A === Fund B`, all depositors who paid `>= 15 Credits` survive.
+## 6. Single Survival Fund (Elimination Mechanic)
+- **One fund:** Every surviving player's contribution is compared at the ends of Ticks 10, 20, 30, ….
+- **Hidden contributions:** Live totals and other players' individual amounts are private. Non-contributors count as having contributed **0 Credits**.
+- **Deposits:** Positive whole-credit deposits accumulate across the interval and are permanently burned immediately. There is no fund selection, lock, or fixed minimum; players may top up on multiple ticks.
+- **Elimination:** At least one player is always eliminated at every evaluation. A unique lowest contributor is eliminated; every player tied for the **lowest cumulative contribution** is eliminated simultaneously. Distinct or staggered contributions cannot save everyone. There is **no tiebreaker**.
+- **Full ties:** If everyone contributes the same amount, including all contributing 0, everyone is eliminated and the game is a draw.
+- **Reveal:** Publish the total contributed, contributor IDs, eliminated IDs, and the **losing contribution** (the lowest cumulative amount, shared by all eliminated players). Keep surviving players' individual contribution amounts private.
+- **Reset:** Surviving players' contribution totals reset to 0 before the next interval. Eliminated players' Bonds are burned; surviving Bonds mature as usual.
+
+Examples: contributions `[3, 5, 5, 7]` eliminate only the player paying 3; both players at 5 survive. Matching another player is safe if someone contributed less at evaluation. Never lower a planned contribution merely to avoid matching someone. Contributions `[2, 3, 3]` eliminate only the player paying 2; `[2, 2, 3]` eliminate both players paying 2; `[3, 3, 3]` eliminate everyone. No amount guarantees safety independently of the other players' contributions.
 
 ## 7. Deterministic Per-Tick Resolution Order
 1. **Income:** `+1 Credit` to all survivors.
@@ -55,11 +58,11 @@ All costs are deducted immediately; actions exceeding an agent's liquid balance 
    2. Survival Fund Deposits (`deposit_survival_fund`) — *resolves before Petitions to allow Scorched-Earth Counters*
    3. Bond Bids (`place_bond_bid`, Ticks 1–5 only)
    4. Petitions (`create_petition`, `sign_petition`, immediate execution if threshold met)
-4. **Milestones:** Ends of Ticks 5, 15, 25, … → Close Bond Auction. Ends of Ticks 10, 20, 30, … → Close Survival Funds & process eliminations.
+4. **Milestones:** Ends of Ticks 5, 15, 25, … → Close Bond Auction. Ends of Ticks 10, 20, 30, … → Close the Survival Fund & process eliminations.
 
 ## 8. Information Visibility
-- **Publicly Broadcast:** Public Square posts, Foreign Messages, Bond Auction closing price (no winner), Petition creation/signatures/execution amounts, and final Survival Fund totals + depositor lists (no individual amounts).
-- **Strictly Private:** Wallet balances, Bond ownership/maturity, losing bids, transfers, DMs, private group chats (and their existence), live Survival Fund totals, individual Survival Fund deposit amounts, and agent `reasoning`.
+- **Publicly Broadcast:** Public Square posts, Foreign Messages, starting balance assignments, each interval's Bond minimum and payout, Bond Auction closing price (no winner), Petition creation/signatures/execution amounts, and final Survival Fund total + contributor list + eliminated players + losing contribution.
+- **Strictly Private:** Current wallet balances (except starting assignments and the maximum implied by the minimum bid), Bond ownership/maturity, losing bids, transfers, DMs, private group chats (and their existence), live Survival Fund total, surviving players' individual Survival Fund deposit amounts, and agent `reasoning`.
 
 ## Prompt generator
 
@@ -90,15 +93,20 @@ function checkResponse(agentId: string, responseJson: unknown, state: GameState)
 }
 ```
 
-`buildAgentPrompt` returns `{ systemPrompt, userPrompt }`. The system prompt stays identical across ticks for a fixed agent identity and archetype. Shared rules and the response schema precede player identity, so different players share the rules prefix. User prompts place long-term memory and immutable completed-tick blocks before the changing clock, current state, and turn request. `buildAgentView` exposes the same filtered data for inspection. `AgentActionSchema` and `AgentResponseSchema` provide runtime validation and inferred TypeScript types; Zod's `z.toJSONSchema(AgentResponseSchema)` supplies a JSON Schema for provider adapters.
+New games give all ten players distinct fictional backstories, combining personal histories with experiences inspired by earlier playthroughs. These narratives replace prescriptive strategy profiles and remain stored in the `archetype` field. A backstory informs character voice and perspective; it provides no facts about the current game and carries over no assets or relationships. Shared instructions still ask players to assess competitive threats, question claimed safe contributions, reassess agreements, and propose cooperation with explicit actions, timing, and benefits. Each player's objective remains their own eventual victory. Saved games retain their recorded identity text.
+
+`buildAgentPrompt` returns `{ systemPrompt, userPrompt }`. The system prompt stays identical across ticks for a fixed agent identity and archetype. Shared rules and the response schema precede player identity, so different players share the rules prefix. User prompts place immutable public starting balances first, then long-term memory and immutable completed-tick blocks before the changing clock, current state, and turn request. Completed blocks include only ticks after `memoryThroughTick`. The latest summarized fund result remains separately visible as an authoritative boundary result. The current bond terms explicitly show the richest interval-start wallet implied by the minimum, distinguished from any current wallet. `buildAgentView` exposes the same filtered data for inspection. `AgentActionSchema` and `AgentResponseSchema` provide runtime validation and inferred TypeScript types; Zod's `z.toJSONSchema(AgentResponseSchema)` supplies a JSON Schema for provider adapters. Gemini declares `promptOptions.nativeStructuredOutput` and receives the schema through `responseJsonSchema`, without a duplicate schema in its system text. Text-only and mock clients retain the embedded schema by default.
 
 State integration conventions:
 
 - Supply the snapshot **after income**, with matching absolute `tick`, before executing this tick's actions. Agent IDs are the keys in `state.agents`. Only living agents receive prompts.
-- Engine events carry an absolute `tick` and a global `sequence` within each tick for chronological ordering. Pre-action announcements use `preTick: true` on their actual tick. Only completed ticks and pre-action announcements enter prompts; the preceding public fund reveal is retained when deposits reset. Older private history persists in each agent's `memorySummary`.
-- Populate `publicFeed` with deliberately public events only. In particular, inject a Foreign Message explicitly rather than passing private engine records. Projection copies approved fields, stripping extra engine fields from nested records. Group membership is fixed for each room; room creation automatically includes the creator, while action `memberIds` lists other agents without duplicates. Three seats cost 10 Credits; each additional seat costs 5.
-- Initialize `validationFeedback` to `{}`. Validation simulates actions in submitted order, charging only accepted actions and the incremental cost of each bid increase. It changes no economic state, but records private rejection feedback by agent and tick. Retrying validation replaces that tick's feedback. The next prompt includes the previous tick's rejections, including across fund reset boundaries.
+- Engine events carry an absolute `tick` and a global `sequence` within each tick for chronological ordering. Pre-action announcements use `preTick: true` on their actual tick. Only unsummarized completed ticks and current pre-action announcements enter the prompt transcript; the preceding public fund reveal is retained separately after summarization when deposits reset. Older private history persists in each agent's `memorySummary`.
+- Populate `publicFeed` with deliberately public events only. In particular, inject a Foreign Message explicitly rather than passing private engine records. Projection copies approved fields, stripping extra engine fields from nested records. Group membership is fixed for each room; room creation automatically includes the creator, while action `memberIds` lists other agents without duplicates. All communication, including group creation of any size, is free and available with a zero liquid balance.
+- State includes immutable public `startingBalances` and fixed current `bondAuction: { minimumBid, payout }`. Each interval emits a pre-tick `auction_opened` event carrying those terms. Custom rosters may supply a `startingBalances` array with one nonnegative whole-credit amount per player; assignment is still shuffled. Without an override, custom roster sizes repeat or truncate the standard distribution.
+- Initialize `validationFeedback` to `{}`. Validation simulates actions in submitted order, charging only accepted actions and the incremental cost of each bid increase. It changes no economic state, but records private rejection feedback by agent and tick. Retrying validation replaces that tick's feedback. The next prompt includes the previous tick's rejections in an `ACTION ERRORS` section, including across fund reset boundaries. Full `lastTickResults` remain available in player views and inspection, but are not repeated after the completed-tick transcript in model prompts.
 - The tick resolver must execute accepted actions using the documented category priority and recheck changing conditions (balances, petitions, membership, and eliminations) at execution time. Prompt construction and validation do not execute actions, resolve auctions, or advance the game.
+
+The deposit action is `{ type: "deposit_survival_fund", amount: 2 }` with no `fund` field. Player state tracks `survivalFund.deposited` only. Fund closes emit `fund_revealed` with `total`, `contributorIds`, `eliminatedIds`, and `losingContribution`.
 
 Implementation: `src/types.ts` defines the engine snapshot contract, `src/view.ts` filters visibility, `src/prompt.ts` renders prompts, and `src/validation.ts` checks stateful action constraints. `npm run build` emits JavaScript and type declarations into `dist/`; `npm run typecheck` checks types without emitting files.
 
@@ -127,13 +135,13 @@ The SDK uses a two-minute request timeout and up to ten attempts for transient H
 npm start -- --mock
 ```
 
-On its first run, the demo creates ten agents with 25 Credits each, credits Tick 1 income, and prints the first queried agent's complete system and user prompts. The console mock then returns a stop signal and the process exits successfully. It makes no API calls, generates no actions, and resolves no ticks. The first agent is shuffled, and its initial prompt shows 26 liquid Credits. The game is automatically saved to `data/game.sqlite`; subsequent runs resume it and print that same pending prompt without adding income again.
+On its first run, the demo randomly assigns the ten unequal starting balances, credits Tick 1 income, and prints the first queried agent's complete system and user prompts. The console mock then returns a stop signal and the process exits successfully. It makes no API calls, generates no actions, and resolves no ticks. The first agent is shuffled, and its initial prompt shows its assigned balance plus one income credit, all public starting assignments, and the first auction terms (minimum 59, payout 148). The game is automatically saved to `data/game.sqlite`; subsequent runs resume it and print that same pending prompt without adding income again.
 
 `GameEngine` in `src/engine.ts` implements income, paid speech and message routing, transfers, group creation, escrow bidding, auction closure, petitions and immediate seizure, survival fund resolution, elimination, and ten-tick resets. The engine ends with one winner or a draw if everyone is eliminated. An auction with no bids closes at price zero without awarding a Bond. Bond ties favor the earliest placement of the current bid, with random selection for same-tick ties. Supply a positive 32-bit `seed` through the constructor for reproducible, resumable runs.
 
 The loop in `src/loop.ts` prepares a tick, builds all prompts from the same snapshot, and launches all unanswered agent queries concurrently in shuffled order. Each completed response is checkpointed immediately. The loop waits for every in-flight request to settle before resolving the tick or reporting a failure; successful responses remain saved even when another request fails. Resolution uses the saved shuffled order, independent of response completion order. On resume, only unanswered agents are queried. The console mock still previews exactly one prompt. The shuffled order also breaks execution ordering within each action category. Responses are structurally parsed before execution, validated against the shared snapshot, and checked again when executed. Rejections remain private and appear on the next tick. Reasoning is retained in `engine.responseLog` and the player's private reasoning history. Subsequent prompts include only that player's previous explanations.
 
-After Ticks 10, 20, 30, …, the Gemini client generates a cumulative private memory summary for each participant in that interval, including newly eliminated players. Each validated summary replaces `memorySummary` and advances `memoryThroughTick`; raw JSON is no longer appended. Survivors' funds reset before the next tick and surviving Bonds mature privately. No external messages or wallet leaks are generated automatically.
+After Ticks 10, 20, 30, …, the Gemini client generates a cumulative private memory summary for each participant in that interval, including newly eliminated players. Each validated summary replaces `memorySummary` and advances `memoryThroughTick`; raw JSON is no longer appended. Survivors' contributions reset before the next tick and surviving Bonds mature privately. No external messages or wallet leaks are generated automatically.
 
 For local simulations, pass a scripted `ModelClient` instead of the console mock:
 
@@ -143,9 +151,9 @@ import { GameEngine, runGame, type ModelClient } from "./src/index.js";
 const scripted: ModelClient = {
   async generate(_prompt, context) {
     return {
-      reasoning: "Reserve enough to survive.",
+      reasoning: "Contribute strategically; equal lowest contributions eliminate everyone tied.",
       actions: context.tick === 1
-        ? [{ type: "deposit_survival_fund", fund: "A", amount: 15 }]
+        ? [{ type: "deposit_survival_fund", amount: context.agentId === "sam" ? 1 : 2 }]
         : [],
     };
   },
@@ -186,11 +194,11 @@ try {
 }
 ```
 
-The `checkpoints` table stores versioned JSON snapshots of the entire engine: all agents, wallets, Bonds, escrow, deposits, memories, public and private messages, rooms, transfers, petitions, rejections, private response logs, clock, tick stage, event/ID counters, and random-generator state. It also records the pending turn's shuffled order, exact prompts, and responses received so far. Checkpoints are appended before model requests, after each response, and after resolution. The `model_calls` table records each request and its response, stop, or error status, with `kind` distinguishing `turn` from `memory_summary`. Checkpoints and model-call updates commit together in a SQLite transaction.
+The `checkpoints` table stores versioned JSON snapshots of the entire engine: all agents, wallets, Bonds, escrow, contributions, memories, public and private messages, rooms, transfers, petitions, rejections, private response logs, clock, tick stage, event/ID counters, and random-generator state. It also records the pending turn's shuffled order, exact prompts, and responses received so far. Checkpoints are appended before model requests, after each response, and after resolution. The `model_calls` table records each request and its response, stop, or error status, with `kind` distinguishing `turn` from `memory_summary`. Checkpoints and model-call updates commit together in a SQLite transaction.
 
 Resuming a prepared tick preserves income and existing responses. Only unanswered agents are queried. If execution was interrupted before its final checkpoint committed, the saved responses replay using the saved random state; a committed tick advances normally. A stopped console preview remains pending and will print again on resume. An interrupted request with no saved response is retried. A second writer with stale state is rejected instead of overwriting a newer checkpoint.
 
-For manual stepping, save `{ version: 4, engine: engine.snapshot(), pendingTurn: null }` through `store.save(...)` at a completed engine boundary. A custom `random` callback is supported for in-memory tests but cannot be saved; use `seed` for persistence.
+For manual stepping, save `{ version: 6, engine: engine.snapshot(), pendingTurn: null }` through `store.save(...)` at a completed engine boundary. A custom `random` callback is supported for in-memory tests but cannot be saved; use `seed` for persistence.
 
 ## Inspect a player's saved state
 
@@ -204,9 +212,9 @@ No API key is needed, no model is queried, and income and actions do not advance
 
 For JSON-only output after building, run `node dist/src/main.js state --player alex --db ./data/experiment.sqlite` directly.
 
-Ticks count continuously from 1 and never reset. `--max-ticks N` runs through Tick N, including that tick, regardless of where the saved game starts. Database schema 3 is automatically upgraded to schema 4 on writable open to add nullable request metadata; read-only inspection supports both schemas without migration. Engine checkpoint format remains version 4, and other versions are rejected. Saved responses, balances, random state, event timing, and pending turns are retained when resuming a current-format save.
+Ticks count continuously from 1 and never reset. `--max-ticks N` runs through Tick N, including that tick, regardless of where the saved game starts. The single-fund rules require database schema 5 and engine/checkpoint format 5. Older two-fund saves are rejected without migration, including for inspection; use a new database path for new games. Saved responses, balances, random state, event timing, and pending turns are retained when resuming a current-format save.
 
-New games start with 25 Credits per agent; each survival-fund close requires at least 15 Credits deposited in total. Existing saves retain their recorded balances and deposits. Pending prompts reflect the current private state on resume; already saved responses are retained.
+New games randomly assign the ten public balances totaling 250 Credits. Auction terms and initial assignments are stored in version-6 checkpoints; earlier game formats are rejected without migration. At each survival-fund close, all players tied for the lowest cumulative contribution are eliminated; there is no fixed minimum. Current-format saves retain their recorded balances and contributions. Pending prompts reflect the current private state on resume; already saved responses are retained.
 
 ## Foreign Messages
 
@@ -255,7 +263,7 @@ To compare visible prefix lengths using saved prepared positions without writing
 
 ```sh
 npm run build
-node scripts/prompt-reuse-report.mjs ./data/game4.sqlite
+node scripts/prompt-reuse-report.mjs ./data/experiment.sqlite
 ```
 
-The report compares original saved prompts against the current builder, across players and consecutive turns within an interval with unchanged memory. Counts are characters, not tokens or observed cache hits; historical prompts may contain multiple layouts. Actual cache savings must be assessed from subsequent authorized model calls' usage metadata.
+The report accepts only current-format saves and compares original saved prompts against the current builder, across players and consecutive turns within an interval with unchanged memory. Counts are characters, not tokens or observed cache hits; historical prompts may contain multiple layouts. Actual cache savings must be assessed from subsequent authorized model calls' usage metadata.

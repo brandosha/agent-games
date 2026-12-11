@@ -1,3 +1,4 @@
+import { fixtureGame } from "./fixtures.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
@@ -8,9 +9,9 @@ import { fileURLToPath } from "node:url";
 import { GameEngine, SqliteGameStore, inspectPlayerState, type GameCheckpoint } from "../src/index.js";
 
 function game(): GameEngine {
-  return new GameEngine({ seed: 1, agents: ["alex", "maya", "sam"].map(id => ({ id, name: id, archetype: `Private strategy ${id}` })) });
+  return fixtureGame({ seed: 1, agents: ["alex", "maya", "sam"].map(id => ({ id, name: id, archetype: `Private strategy ${id}` })) });
 }
-const checkpoint = (engine: GameEngine): GameCheckpoint => ({ version: 4, engine: engine.snapshot(), pendingTurn: null });
+const checkpoint = (engine: GameEngine): GameCheckpoint => ({ version: 6, engine: engine.snapshot(), pendingTurn: null });
 
 test("inspection includes completed tick events and feedback while excluding other players' private data", () => {
   const engine = game(); engine.beginTick();
@@ -31,7 +32,7 @@ test("inspection includes completed tick events and feedback while excluding oth
   const before = structuredClone(saved);
   const report = inspectPlayerState(saved, "alex");
   assert.equal(report.stage, "resolved");
-  assert.equal(report.view.self.walletBalance, 22);
+  assert.equal(report.view.self.walletBalance, 25);
   assert.equal(report.view.publicFeed.length, 1);
   assert.equal(report.view.privateDms[0]!.content, "Visible DM");
   assert.equal(report.view.ownTransactions.length, 1);
@@ -59,9 +60,9 @@ test("eliminated players' perspectives freeze at elimination, including the rost
   engine.resolveTick(new Map([
     ["alex", { reasoning: "Survive", actions: [
       { type: "create_group_chat", roomName: "Old room", memberIds: ["maya", "sam"] },
-      { type: "deposit_survival_fund", fund: "A", amount: 15 },
+      { type: "deposit_survival_fund", amount: 15 },
     ] }],
-    ["maya", { reasoning: "Survive", actions: [{ type: "deposit_survival_fund", fund: "A", amount: 15 }] }],
+    ["maya", { reasoning: "Survive", actions: [{ type: "deposit_survival_fund", amount: 15 }] }],
   ]));
   for (let tick = 2; tick <= 10; tick++) { engine.beginTick(); engine.resolveTick(new Map()); }
   assert.equal(engine.state.agents.sam!.status, "ELIMINATED");
@@ -69,11 +70,11 @@ test("eliminated players' perspectives freeze at elimination, including the rost
   engine.resolveTick(new Map([["alex", { reasoning: "Next fund interval", actions: [
     { type: "send_group_message", roomId: engine.state.groupChats[0]!.id, content: "LATER_SECRET" },
     { type: "send_public_message", content: "LATER_PUBLIC" },
-    { type: "deposit_survival_fund", fund: "A", amount: 5 },
+    { type: "deposit_survival_fund", amount: 5 },
   ] }]]));
   for (let tick = 2; tick <= 10; tick++) {
     engine.beginTick();
-    engine.resolveTick(tick === 10 ? new Map([["alex", { reasoning: "Complete payment", actions: [{ type: "deposit_survival_fund", fund: "A", amount: 10 }] }]]) : new Map());
+    engine.resolveTick(tick === 10 ? new Map([["alex", { reasoning: "Complete payment", actions: [{ type: "deposit_survival_fund", amount: 10 }] }]]) : new Map());
   }
   assert.equal(engine.state.agents.maya!.status, "ELIMINATED");
   const report = inspectPlayerState(checkpoint(engine), "sam");
@@ -83,7 +84,7 @@ test("eliminated players' perspectives freeze at elimination, including the rost
   assert.equal(report.view.clock.tick, 10);
   assert.deepEqual(report.view.clock.aliveIds, ["alex", "maya"]);
   assert.deepEqual(report.view.clock.eliminatedIds, ["sam"]);
-  assert.equal(report.view.publicFeed.at(-1)!.type, "funds_revealed");
+  assert.equal(report.view.publicFeed.at(-1)!.type, "fund_revealed");
   assert.doesNotMatch(JSON.stringify(report), /LATER_SECRET|LATER_PUBLIC|Public leak/);
 });
 

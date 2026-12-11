@@ -1,7 +1,6 @@
 import type { AgentAction } from "./schema.js";
 
 export type AgentId = string;
-export type Fund = "A" | "B";
 export interface EventStamp { tick: number; sequence: number; preTick?: boolean | undefined }
 export interface AgentState {
   id: AgentId;
@@ -11,7 +10,7 @@ export interface AgentState {
   walletBalance: number;
   holdsBond: boolean;
   escrowBid: { amount: number; tickPlaced: number } | null;
-  survivalFund: { choice: Fund | null; deposited: number };
+  survivalFund: { deposited: number };
   memorySummary: string;
   memoryThroughTick: number;
 }
@@ -40,10 +39,11 @@ export type PublicEvent = EventStamp & (
   | { type: "public_message"; senderId: AgentId; content: string }
   | { type: "foreign_message"; content: string }
   | { type: "auction_closed"; winningPrice: number }
+  | { type: "auction_opened"; minimumBid: number; payout: number }
   | { type: "petition_created"; petitionId: string; petitionerId: AgentId; targetId: AgentId; reason: string }
   | { type: "petition_signed"; petitionId: string; signerId: AgentId }
   | { type: "petition_executed"; petitionId: string; petitionerId: AgentId; targetId: AgentId; creditsSeized: number; bondsSeized: number }
-  | { type: "funds_revealed"; totalA: number; totalB: number; backersA: AgentId[]; backersB: AgentId[]; eliminatedIds: AgentId[] }
+  | { type: "fund_revealed"; total: number; losingContribution?: number | undefined; contributorIds: AgentId[]; eliminatedIds: AgentId[] }
 );
 export interface DirectMessage extends EventStamp { senderId: AgentId; recipientId: AgentId; content: string }
 export interface GroupMessage extends EventStamp { senderId: AgentId; content: string }
@@ -63,6 +63,8 @@ export interface ValidationResult {
 export interface ValidationFeedback { tick: number; rejectedActions: ValidationResult["rejectedActions"] }
 export interface GameState {
   tick: number;
+  startingBalances: Record<AgentId, number>;
+  bondAuction: { minimumBid: number; payout: number };
   agents: Record<AgentId, AgentState>;
   publicFeed: PublicEvent[];
   directMessages: DirectMessage[];
@@ -86,6 +88,8 @@ export interface TickSummary {
   privateEvents: PrivateLedgerEvent[];
 }
 export interface AgentView {
+  startingBalances: Record<AgentId, number>;
+  bondAuction: { minimumBid: number; payout: number };
   clock: {
     tick: number;
     phaseName: "Dawn" | "Morning" | "Midday" | "Evening" | "Midnight";

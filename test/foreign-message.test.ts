@@ -1,3 +1,4 @@
+import { fixtureGame } from "./fixtures.js";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { spawnSync } from "node:child_process";
@@ -7,10 +8,10 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { GameEngine, SqliteGameStore, buildAgentPrompt, buildAgentView, inspectPlayerState, runGame, type ModelClient } from "../src/index.js";
 
-const scripted: ModelClient = { async generate(_prompt, { tick }) {
-  return { reasoning: "Survive", actions: (tick - 1) % 10 === 0 ? [{ type: "deposit_survival_fund", fund: "A", amount: 15 }] : [] };
+const scripted: ModelClient = { async generate(_prompt, { tick, agentId }) {
+  return { reasoning: "Survive", actions: (tick - 1) % 10 === 0 ? [{ type: "deposit_survival_fund", amount: agentId === "spare" ? 1 : agentId === "sam" ? 2 : 3 }] : [] };
 } };
-const game = () => new GameEngine({ seed: 123, agents: ["alex", "maya", "sam"].map(id => ({ id, name: id, archetype: "Patient" })) });
+const game = (names = ["alex", "maya", "sam"]) => fixtureGame({ seed: 123, agents: names.map(id => ({ id, name: id, archetype: "Patient" })) });
 function location(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), "agent-games-foreign-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -21,7 +22,7 @@ function cli(...args: string[]) {
 }
 
 test("fund resets create no automatic Foreign Messages or wallet leaks", async () => {
-  const engine = game();
+  const engine = game(["alex", "maya", "sam", "spare"]);
   await runGame(engine, scripted, { maxTicks: 21 });
   assert.equal(engine.state.tick, 21);
   assert.equal(engine.state.publicFeed.some(e => e.type === "foreign_message"), false);

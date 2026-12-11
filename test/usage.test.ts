@@ -1,3 +1,4 @@
+import { fixtureGame } from "./fixtures.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -59,7 +60,7 @@ test("request metadata persists for successful and malformed responses and scrip
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "game.sqlite");
   const store = new SqliteGameStore(path);
-  const engine = new GameEngine({ seed: 1, agents: ["a", "b"].map(id => ({ id, name: id, archetype: "Patient" })) });
+  const engine = fixtureGame({ seed: 1, agents: ["a", "b"].map(id => ({ id, name: id, archetype: "Patient" })) });
   const summary = new ModelUsageSummary();
   try {
     await assert.rejects(runGame(engine, client("broken"), { store, maxTicks: 1, usageSummary: summary }));
@@ -82,10 +83,10 @@ test("memory summary usage is attached to its own audit row", async t => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "game.sqlite");
   const store = new SqliteGameStore(path);
-  const engine = new GameEngine({ seed: 1, agents: ["a", "b"].map(id => ({ id, name: id, archetype: "Patient" })) });
+  const engine = fixtureGame({ seed: 1, agents: ["a", "b"].map(id => ({ id, name: id, archetype: "Patient" })) });
   try {
     await runGame(engine, { async generate(_prompt, context) {
-      return { reasoning: "Survive", actions: context.tick === 1 ? [{ type: "deposit_survival_fund", fund: "A", amount: 15 }] : [] };
+      return { reasoning: "Survive", actions: context.tick === 1 ? [{ type: "deposit_survival_fund", amount: 15 }] : [] };
     }, summarize: (p, c) => client('{"summary":"Memory"}').summarize(p, c) }, { store, maxTicks: 10 });
     const db = new DatabaseSync(path, { readOnly: true });
     try {

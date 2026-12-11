@@ -1,3 +1,4 @@
+import { fixtureGame } from "./fixtures.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
@@ -14,12 +15,12 @@ function location(t: TestContext): string {
   return join(dir, "game.sqlite");
 }
 function game(): GameEngine {
-  return new GameEngine({ seed: 12345, agents: ["a", "b", "c"].map(id => ({ id, name: id.toUpperCase(), archetype: `Private strategy ${id}` })) });
+  return fixtureGame({ seed: 12345, agents: ["a", "b", "c"].map(id => ({ id, name: id.toUpperCase(), archetype: `Private strategy ${id}` })) });
 }
 const idle: ModelClient = { async generate() { return { reasoning: "Waiting", actions: [] }; } };
 const scripted: ModelClient = { async generate(_prompt, context) {
   const actions: AgentAction[] = [];
-  if ((context.tick - 1) % 10 + 1 === 1) actions.push({ type: "deposit_survival_fund", fund: "A", amount: 15 });
+  if ((context.tick - 1) % 10 + 1 === 1) actions.push({ type: "deposit_survival_fund", amount: context.agentId === "c" ? 14 : 15 });
   if ((context.tick - 1) % 10 + 1 === 2 && context.agentId === "a") actions.push({ type: "place_bond_bid", amount: 1 });
   if ((context.tick - 1) % 10 + 1 === 3 && context.agentId === "b") actions.push({ type: "send_dm", recipientId: "a", content: `Private tick ${context.tick}` });
   if ((context.tick - 1) % 10 + 1 === 4 && context.agentId === "c") actions.push({ type: "send_public_message", content: "Public message" });
@@ -71,7 +72,7 @@ test("partial responses and failed model calls persist; resume queries only unan
     assert.equal(result.promptsSent, 2);
     assert.ok(!queried.includes(completed[0]!));
     assert.equal(restored.state.publicFeed.filter(e => e.type === "public_message").length, 1);
-    assert.equal(restored.state.agents[completed[0]!]!.walletBalance, 24);
+    assert.equal(restored.state.agents[completed[0]!]!.walletBalance, 26);
     assert.equal(store.load()!.pendingTurn, null);
     const db = new DatabaseSync(path, { readOnly: true });
     try {
@@ -100,6 +101,9 @@ test("resuming every tick matches an uninterrupted run across auction and fund r
   assert.match(engine.pendingMemorySummaries.find(job => job.agentId === "a")!.source, /Private tick 3/);
   assert.doesNotMatch(engine.pendingMemorySummaries.find(job => job.agentId === "c")!.source, /Private tick 3/);
   assert.equal(engine.state.tick, 12);
+  const reveal = engine.state.publicFeed.find(event => event.type === "fund_revealed");
+  assert.equal(reveal?.type, "fund_revealed");
+  if (reveal?.type === "fund_revealed") assert.equal(reveal.losingContribution, 14);
 });
 
 test("snapshot restores all private state and generated ID counters", t => {
@@ -113,11 +117,11 @@ test("snapshot restores all private state and generated ID counters", t => {
       { type: "create_petition", targetId: "c", reason: "Risk" },
       { type: "place_bond_bid", amount: 3 },
       { type: "transfer_credits", recipientId: "b", amount: 2 },
-      { type: "deposit_survival_fund", fund: "A", amount: 15 },
+      { type: "deposit_survival_fund", amount: 15 },
       { type: "send_dm", recipientId: "b", content: "Secret DM" },
       { type: "send_dm", recipientId: "a", content: "Rejected self DM" },
     ] }]]));
-    store.save({ version: 4, engine: engine.snapshot(), pendingTurn: null });
+    store.save({ version: 6, engine: engine.snapshot(), pendingTurn: null });
     const restored = GameEngine.fromSnapshot(store.load()!.engine);
     assert.deepEqual(JSON.parse(JSON.stringify(restored.snapshot())), JSON.parse(JSON.stringify(engine.snapshot())));
     restored.beginTick();
@@ -177,14 +181,14 @@ test("interruption after auction execution replays saved responses once with ide
 });
 
 test("custom random callbacks must use a seed to support resume", () => {
-  assert.throws(() => new GameEngine({ random: () => 0 }).snapshot(), /use the seed option/);
+  assert.throws(() => fixtureGame({ random: () => 0 }).snapshot(), /use the seed option/);
 });
 
 test("SQLite rejects stale writers and rolls back checkpoint plus model-call audit atomically", t => {
   const path = location(t);
   const first = new SqliteGameStore(path), second = new SqliteGameStore(path);
   try {
-    const checkpoint = { version: 4 as const, engine: game().snapshot(), pendingTurn: null };
+    const checkpoint = { version: 6 as const, engine: game().snapshot(), pendingTurn: null };
     first.save(checkpoint);
     assert.throws(() => second.save(checkpoint), /another process/);
     assert.ok(second.load());
@@ -213,12 +217,11 @@ test("unrelated, unsupported, and malformed databases fail without starting a ne
 
 test("unsupported checkpoint and database versions fail without rewriting saves", t => {
   const path = location(t);
-  const checkpoint = { version: 4 as const, engine: game().snapshot(), pendingTurn: null };
+  const checkpoint = { version: 6 as const, engine: game().snapshot(), pendingTurn: null };
   let store = new SqliteGameStore(path);
   store.save(checkpoint);
-  const current = store.load();
   store.close();
-  for (const version of [1, 2, 3]) {
+  for (const version of [1, 2, 3, 4, 5]) {
     const unsupported = { ...checkpoint, version, engine: { ...checkpoint.engine, version } };
     const payload = JSON.stringify(unsupported);
     let db = new DatabaseSync(path);
@@ -233,7 +236,7 @@ test("unsupported checkpoint and database versions fail without rewriting saves"
   let db = new DatabaseSync(path);
   db.prepare("UPDATE checkpoints SET payload = ?").run(JSON.stringify(checkpoint));
   db.close();
-  for (const version of [1, 2]) {
+  for (const version of [1, 2, 3, 4, 5]) {
     db = new DatabaseSync(path);
     db.exec(`PRAGMA user_version = ${version}`);
     db.close();
@@ -242,9 +245,6 @@ test("unsupported checkpoint and database versions fail without rewriting saves"
     try { assert.equal(db.prepare("PRAGMA user_version").get()!.user_version, version); }
     finally { db.close(); }
   }
-  db = new DatabaseSync(path); db.exec("ALTER TABLE model_calls DROP COLUMN metadata_json; PRAGMA user_version = 3"); db.close();
-  store = new SqliteGameStore(path);
-  try { assert.deepEqual(store.load(), current); } finally { store.close(); }
 });
 
 test("invalid model responses are audited and do not resolve or discard the prepared tick", async t => {
@@ -260,38 +260,6 @@ test("invalid model responses are audited and do not resolve or discard the prep
   } finally { store.close(); }
 });
 
-test("schema 3 inspection is read-only and schema 4 migration preserves pending turns and audit rows", async t => {
-  const path = location(t);
-  let store = new SqliteGameStore(path);
-  await runGame(game(), new ConsoleMockClient(() => {}), { store });
-  const before = store.load();
-  store.close();
-  let db = new DatabaseSync(path);
-  db.exec("ALTER TABLE model_calls DROP COLUMN metadata_json; PRAGMA user_version = 3");
-  const checkpointCount = db.prepare("SELECT count(*) AS n FROM checkpoints").get()!.n;
-  const callCount = db.prepare("SELECT count(*) AS n FROM model_calls").get()!.n;
-  db.close();
-  store = new SqliteGameStore(path, { readOnly: true });
-  assert.deepEqual(store.load(), before);
-  store.close();
-  db = new DatabaseSync(path, { readOnly: true });
-  assert.equal(db.prepare("PRAGMA user_version").get()!.user_version, 3);
-  assert.ok(!db.prepare("PRAGMA table_info(model_calls)").all().some(row => row.name === "metadata_json"));
-  db.close();
-  store = new SqliteGameStore(path);
-  assert.deepEqual(store.load(), before);
-  store.close();
-  db = new DatabaseSync(path, { readOnly: true });
-  assert.equal(db.prepare("PRAGMA user_version").get()!.user_version, 4);
-  assert.equal(db.prepare("SELECT count(*) AS n FROM checkpoints").get()!.n, checkpointCount);
-  assert.equal(db.prepare("SELECT count(*) AS n FROM model_calls").get()!.n, callCount);
-  assert.equal(db.prepare("SELECT metadata_json FROM model_calls LIMIT 1").get()!.metadata_json, null);
-  db.close();
-  // Reopening an already migrated database is idempotent.
-  store = new SqliteGameStore(path);
-  assert.deepEqual(store.load(), before);
-  store.close();
-});
 
 test("CLI creates and resumes the selected file with the same first prompt", t => {
   const path = location(t);

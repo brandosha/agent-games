@@ -30,7 +30,7 @@ export class SqliteGameStore implements GameStore {
       if (app.application_id !== APPLICATION_ID && (app.application_id !== 0 || tables.length > 0 || version.user_version !== 0)) {
         throw new Error("This database does not belong to agent-games");
       }
-      if (app.application_id === APPLICATION_ID && ![3, 4].includes(version.user_version)) throw new Error("Unsupported game database version");
+      if (app.application_id === APPLICATION_ID && version.user_version !== 6) throw new Error("Unsupported game database version");
       if (!this.readOnly) this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;");
       if (app.application_id === 0) {
         this.db.exec(`BEGIN IMMEDIATE;
@@ -40,19 +40,8 @@ export class SqliteGameStore implements GameStore {
             payload TEXT NOT NULL CHECK (json_valid(payload))
           );
           ${modelCallsTable};
-          PRAGMA application_id = ${APPLICATION_ID}; PRAGMA user_version = 4;
+          PRAGMA application_id = ${APPLICATION_ID}; PRAGMA user_version = 6;
           COMMIT;`);
-      }
-      if (app.application_id === APPLICATION_ID && version.user_version === 3 && !this.readOnly) {
-        this.db.exec("BEGIN IMMEDIATE");
-        try {
-          // Recheck under the write lock in case another opener just migrated.
-          const current = this.db.prepare("PRAGMA user_version").get() as { user_version: number };
-          if (current.user_version === 3) {
-            this.db.exec("ALTER TABLE model_calls ADD COLUMN metadata_json TEXT CHECK (metadata_json IS NULL OR json_valid(metadata_json)); PRAGMA user_version = 4;");
-          }
-          this.db.exec("COMMIT");
-        } catch (error) { this.db.exec("ROLLBACK"); throw error; }
       }
       this.revision = this.latestRevision();
     } catch (error) {

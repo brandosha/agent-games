@@ -1,3 +1,4 @@
+import { fixtureGame } from "./fixtures.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -9,7 +10,7 @@ import { ConsoleMockClient, GameEngine, buildAgentPrompt, runGame } from "../src
 import type { AgentAction, AgentResponse } from "../src/index.js";
 
 function game(count = 3, random: () => number = () => 0): GameEngine {
-  return new GameEngine({ agents: Array.from({ length: count }, (_, i) => ({ id: String(i), name: `Agent ${i}`, archetype: "Patient" })), random });
+  return fixtureGame({ agents: Array.from({ length: count }, (_, i) => ({ id: String(i), name: `Agent ${i}`, archetype: "Patient" })), random });
 }
 function resolve(engine: GameEngine, actions: Record<string, AgentAction[]> = {}) {
   return engine.resolveTick(new Map(Object.entries(actions).map(([id, list]) => [id, { reasoning: "Private strategy", actions: list }])));
@@ -19,7 +20,7 @@ function advanceTo(engine: GameEngine, tick: number): void {
 }
 
 test("initialization, income, and tick guards prevent duplicate execution", () => {
-  const engine = new GameEngine();
+  const engine = fixtureGame();
   assert.equal(engine.aliveIds.length, 10);
   assert.ok(Object.values(engine.state.agents).every(a => a.walletBalance === 25));
   assert.throws(() => resolve(engine), /Prepare/);
@@ -33,7 +34,7 @@ test("initialization, income, and tick guards prevent duplicate execution", () =
   assert.equal(engine.state.agents.alex!.walletBalance, 27);
 });
 
-test("speech, rooms, transfers, and fees update ledger and route messages privately", () => {
+test("free speech and rooms preserve balances while transfers route credits and messages stay private", () => {
   const engine = game(); engine.beginTick();
   resolve(engine, { "0": [
     { type: "send_public_message", content: "public" },
@@ -41,16 +42,50 @@ test("speech, rooms, transfers, and fees update ledger and route messages privat
     { type: "transfer_credits", recipientId: "1", amount: 3 },
     { type: "create_group_chat", roomName: "SECRET_ROOM", memberIds: ["1"] },
   ] });
-  assert.equal(engine.state.agents["0"]!.walletBalance, 10);
+  assert.equal(engine.state.agents["0"]!.walletBalance, 23);
   assert.equal(engine.state.agents["1"]!.walletBalance, 29);
   const roomId = engine.state.groupChats[0]!.id;
   engine.beginTick();
   resolve(engine, { "0": [{ type: "send_group_message", roomId, content: "SECRET_GROUP" }] });
-  assert.equal(engine.state.agents["0"]!.walletBalance, 10);
+  assert.equal(engine.state.agents["0"]!.walletBalance, 24);
   engine.beginTick();
   assert.match(buildAgentPrompt("1", 3, engine.state).userPrompt, /SECRET_DM/);
   assert.match(buildAgentPrompt("1", 3, engine.state).userPrompt, /SECRET_GROUP/);
   assert.doesNotMatch(buildAgentPrompt("2", 3, engine.state).userPrompt, /SECRET_/);
+});
+
+test("zero-balance agents can use every communication channel and create groups of any size", () => {
+  const engine = game(5); engine.beginTick();
+  engine.state.agents["0"]!.walletBalance = 0;
+  const results = resolve(engine, { "0": [
+    { type: "send_public_message", content: "Free public message" },
+    { type: "send_dm", recipientId: "1", content: "Free DM" },
+    { type: "create_group_chat", roomName: "Small group", memberIds: ["1"] },
+    { type: "create_group_chat", roomName: "Everyone", memberIds: ["1", "2", "3", "4"] },
+    { type: "deposit_survival_fund", amount: 1 },
+    { type: "transfer_credits", recipientId: "1", amount: 1 },
+    { type: "place_bond_bid", amount: 1 },
+  ] });
+  assert.equal(results.get("0")!.validActions.length, 4);
+  assert.equal(results.get("0")!.rejectedActions.length, 3);
+  assert.equal(engine.state.agents["0"]!.walletBalance, 0);
+  assert.equal(engine.state.publicFeed.length, 1);
+  assert.equal(engine.state.directMessages.length, 1);
+  assert.deepEqual(engine.state.groupChats.map(room => room.memberIds.length), [2, 5]);
+  assert.ok(engine.state.actionHistory["0"]!.every(outcome => outcome.creditsSpent === 0));
+
+  const roomId = engine.state.groupChats[1]!.id;
+  engine.beginTick();
+  engine.state.agents["0"]!.walletBalance = 0;
+  const next = resolve(engine, { "0": [
+    { type: "send_group_message", roomId, content: "Free with an empty wallet" },
+  ] });
+  assert.equal(next.get("0")!.rejectedActions.length, 0);
+  assert.equal(engine.state.agents["0"]!.walletBalance, 0);
+  assert.equal(engine.state.groupChats[1]!.messages.length, 1);
+  const message = engine.state.actionHistory["0"]!.find(outcome => outcome.action.type === "send_group_message")!;
+  assert.equal(message.creditsSpent, 0);
+  assert.equal(message.walletBefore, message.walletAfter);
 });
 
 test("auction burns winning escrow, refunds losers, and favors earliest current bid", () => {
@@ -82,7 +117,7 @@ test("deposits resolve before petitions, which seize only remaining liquid credi
   const petitionId = engine.state.petitions[0]!.id;
   engine.state.agents["2"]!.holdsBond = true;
   engine.beginTick();
-  resolve(engine, { "1": [{ type: "sign_petition", petitionId }], "2": [{ type: "deposit_survival_fund", fund: "A", amount: 15 }] });
+  resolve(engine, { "1": [{ type: "sign_petition", petitionId }], "2": [{ type: "deposit_survival_fund", amount: 15 }] });
   assert.equal(engine.state.agents["2"]!.walletBalance, 0);
   assert.equal(engine.state.agents["2"]!.survivalFund.deposited, 15);
   assert.equal(engine.state.agents["0"]!.walletBalance, 39);
@@ -110,38 +145,40 @@ test("execution rechecks petitions resolved by earlier agents and preserves priv
   assert.match(buildAgentPrompt("3", 3, engine.state).userPrompt, /inactive petition/);
 });
 
-test("fund resolution eliminates low fund and underfunded agents, burns eliminated holder's Bond", () => {
+test("fund resolution eliminates only the lowest contributor and burns their Bond", () => {
   const engine = game(); engine.beginTick();
-  resolve(engine, { "0": [{ type: "deposit_survival_fund", fund: "A", amount: 16 }],
-    "1": [{ type: "deposit_survival_fund", fund: "B", amount: 15 }],
-    "2": [{ type: "deposit_survival_fund", fund: "A", amount: 1 }, { type: "place_bond_bid", amount: 1 }] });
-  engine.beginTick(); advanceTo(engine, 10); resolve(engine);
-  assert.deepEqual(engine.aliveIds, ["0"]);
-  assert.equal(engine.winnerId, "0");
-  assert.equal(engine.finished, true);
-  assert.equal(engine.state.agents["2"]!.holdsBond, false);
-  const reveal = engine.state.publicFeed.at(-1)!;
-  assert.equal(reveal.type, "funds_revealed");
-  if (reveal.type === "funds_revealed") { assert.equal(reveal.totalA, 17); assert.equal(reveal.totalB, 15); }
-  assert.throws(() => engine.beginTick(), /Game is over/);
-});
-
-test("tied funds allow qualified agents to survive; next fund interval matures Bond and resets funds", () => {
-  const engine = game(); engine.beginTick();
-  resolve(engine, { "0": [{ type: "deposit_survival_fund", fund: "A", amount: 15 }, { type: "place_bond_bid", amount: 1 },
-    { type: "send_dm", recipientId: "1", content: "SECRET_HISTORY" }],
-    "1": [{ type: "deposit_survival_fund", fund: "B", amount: 15 }] });
+  resolve(engine, { "0": [{ type: "deposit_survival_fund", amount: 16 }],
+    "1": [{ type: "deposit_survival_fund", amount: 15 }],
+    "2": [{ type: "deposit_survival_fund", amount: 1 }, { type: "place_bond_bid", amount: 1 }] });
   engine.beginTick(); advanceTo(engine, 10); resolve(engine);
   assert.deepEqual(engine.aliveIds, ["0", "1"]);
-  assert.equal(engine.state.agents["0"]!.walletBalance, 18);
+  assert.equal(engine.winnerId, null);
+  assert.equal(engine.finished, false);
+  assert.equal(engine.state.agents["2"]!.holdsBond, false);
+  const reveal = engine.state.publicFeed.at(-1)!;
+  assert.equal(reveal.type, "fund_revealed");
+  if (reveal.type === "fund_revealed") {
+    assert.equal(reveal.total, 32);
+    assert.equal(reveal.losingContribution, 1);
+  }
+});
+
+test("equal higher contributions survive a zero contributor; next interval matures the Bond and resets contributions", () => {
+  const engine = game(); engine.beginTick();
+  resolve(engine, { "0": [{ type: "deposit_survival_fund", amount: 15 }, { type: "place_bond_bid", amount: 1 },
+    { type: "send_dm", recipientId: "1", content: "SECRET_HISTORY" }],
+    "1": [{ type: "deposit_survival_fund", amount: 15 }] });
+  engine.beginTick(); advanceTo(engine, 10); resolve(engine);
+  assert.deepEqual(engine.aliveIds, ["0", "1"]);
+  assert.equal(engine.state.agents["0"]!.walletBalance, 19);
   engine.beginTick();
   assert.equal(engine.state.tick, 11);
-  assert.equal(engine.state.agents["0"]!.walletBalance, 119);
+  assert.equal(engine.state.agents["0"]!.walletBalance, 120);
   assert.equal(engine.state.agents["0"]!.holdsBond, false);
-  assert.deepEqual(engine.state.agents["0"]!.survivalFund, { choice: null, deposited: 0 });
+  assert.deepEqual(engine.state.agents["0"]!.survivalFund, { deposited: 0 });
   assert.match(engine.pendingMemorySummaries.find(job => job.agentId === "1")!.source, /SECRET_HISTORY/);
   assert.doesNotMatch(engine.state.agents["2"]!.memorySummary, /SECRET_HISTORY/);
-  assert.equal(engine.state.publicFeed.at(-1)!.type, "funds_revealed");
+  assert.equal(engine.state.publicFeed.at(-1)!.type, "auction_opened");
   assert.equal(engine.state.publicFeed.some(e => e.type === "foreign_message"), false);
 });
 
@@ -153,16 +190,74 @@ test("no deposits cause a draw with zero survivors; no bids close at price zero"
   assert.ok(engine.state.publicFeed.some(e => e.type === "auction_closed" && e.winningPrice === 0));
 });
 
-test("survival requires 15 total Credits, including multiple smaller deposits", () => {
+test("contributions below 15 can survive and multiple deposits accumulate", () => {
   const engine = game(); engine.beginTick();
   resolve(engine, {
-    "0": [{ type: "deposit_survival_fund", fund: "A", amount: 14 }],
-    "1": [{ type: "deposit_survival_fund", fund: "A", amount: 15 }],
-    "2": [{ type: "deposit_survival_fund", fund: "A", amount: 7 }, { type: "deposit_survival_fund", fund: "A", amount: 8 }],
+    "0": [{ type: "deposit_survival_fund", amount: 2 }],
+    "1": [{ type: "deposit_survival_fund", amount: 3 }],
+    "2": [{ type: "deposit_survival_fund", amount: 1 }, { type: "deposit_survival_fund", amount: 2 }],
   });
   engine.beginTick(); advanceTo(engine, 10); resolve(engine);
   assert.deepEqual(engine.aliveIds, ["1", "2"]);
   assert.equal(engine.state.agents["0"]!.status, "ELIMINATED");
+});
+
+test("all players tied for the positive lowest contribution are eliminated together", () => {
+  let randomCalls = 0;
+  const engine = game(4, () => { randomCalls++; return 0.5; });
+  randomCalls = 0;
+  engine.beginTick();
+  resolve(engine, {
+    "0": [{ type: "deposit_survival_fund", amount: 1 }],
+    "1": [{ type: "deposit_survival_fund", amount: 1 }],
+    "2": [{ type: "deposit_survival_fund", amount: 3 }],
+    "3": [{ type: "deposit_survival_fund", amount: 3 }],
+  });
+  engine.beginTick(); advanceTo(engine, 10); resolve(engine);
+  assert.deepEqual(engine.aliveIds, ["2", "3"]);
+  assert.equal(randomCalls, 0); // Survival ties never invoke a random tiebreaker.
+  assert.deepEqual(engine.state.publicFeed.at(-1), {
+    tick: 10, sequence: 0, type: "fund_revealed", total: 8, losingContribution: 1,
+    contributorIds: ["0", "1", "2", "3"], eliminatedIds: ["0", "1"],
+  });
+  assert.equal(engine.pendingMemorySummaries.length, 4);
+  engine.beginTick();
+  assert.deepEqual(engine.state.agents["2"]!.survivalFund, { deposited: 0 });
+  assert.deepEqual(engine.state.agents["3"]!.survivalFund, { deposited: 0 });
+  // Previously eliminated players are excluded from the next comparison.
+  resolve(engine, { "2": [{ type: "deposit_survival_fund", amount: 1 }],
+    "3": [{ type: "deposit_survival_fund", amount: 2 }] });
+  engine.beginTick(); advanceTo(engine, 20); resolve(engine);
+  assert.deepEqual(engine.aliveIds, ["3"]);
+  assert.equal(engine.winnerId, "3");
+  assert.throws(() => engine.beginTick(), /Game is over/);
+});
+
+test("everyone contributing the same positive amount produces a draw and burns all Bonds", () => {
+  const engine = game(); engine.beginTick();
+  resolve(engine, Object.fromEntries(engine.aliveIds.map(id => [id, [{ type: "deposit_survival_fund", amount: 2 }]])));
+  engine.state.agents["1"]!.holdsBond = true;
+  engine.beginTick(); advanceTo(engine, 10); resolve(engine);
+  assert.equal(engine.finished, true);
+  assert.equal(engine.winnerId, null);
+  assert.deepEqual(engine.aliveIds, []);
+  assert.ok(Object.values(engine.state.agents).every(agent => !agent.holdsBond));
+  assert.equal(engine.pendingMemorySummaries.length, 3);
+  const reveal = engine.state.publicFeed.at(-1)!;
+  assert.equal(reveal.type, "fund_revealed");
+  if (reveal.type === "fund_revealed") assert.equal(reveal.losingContribution, 2);
+  assert.throws(() => engine.beginTick(), /Game is over/);
+});
+
+test("non-contributors tie at zero and a one-credit contributor can win", () => {
+  const engine = game(); engine.beginTick();
+  resolve(engine, { "2": [{ type: "deposit_survival_fund", amount: 1 }] });
+  engine.beginTick(); advanceTo(engine, 10); resolve(engine);
+  assert.equal(engine.winnerId, "2");
+  assert.deepEqual(engine.state.publicFeed.at(-1), {
+    tick: 10, sequence: 0, type: "fund_revealed", total: 1, losingContribution: 0,
+    contributorIds: ["2"], eliminatedIds: ["0", "1"],
+  });
 });
 
 test("malformed submissions cannot partially execute a tick", () => {
@@ -199,7 +294,7 @@ test("loop gathers all responses from one snapshot before executing actions", as
   assert.equal(result.reason, "tick_limit");
   assert.equal(result.resolvedTicks, 1);
   assert.equal(result.promptsSent, 3);
-  assert.equal(engine.state.agents["0"]!.walletBalance, 24);
+  assert.equal(engine.state.agents["0"]!.walletBalance, 26);
 });
 
 test("CLI prints exactly one prompt and exits successfully", t => {

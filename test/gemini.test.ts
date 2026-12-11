@@ -1,3 +1,4 @@
+import { fixtureGame } from "./fixtures.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
@@ -7,11 +8,11 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { BlockedReason, FinishReason, GenerateContentResponse, GoogleGenAI, ThinkingLevel, type GenerateContentParameters } from "@google/genai";
 import { DatabaseSync } from "node:sqlite";
-import { GeminiClient, GeminiResponseJsonSchema, GameEngine, ModelOutputError, SqliteGameStore, runGame } from "../src/index.js";
+import { GeminiClient, GeminiResponseJsonSchema, GameEngine, ModelOutputError, SqliteGameStore, ConsoleMockClient, buildAgentPrompt, runGame } from "../src/index.js";
 
 const prompt = { systemPrompt: "Private system instructions", userPrompt: "Private agent view" };
 const context = { agentId: "alex", tick: 1 };
-const valid = { reasoning: "Save for survival", actions: [{ type: "deposit_survival_fund", fund: "A", amount: 15 }] };
+const valid = { reasoning: "Save for survival", actions: [{ type: "deposit_survival_fund", amount: 15 }] };
 function response(text: string, finishReason = FinishReason.STOP): GenerateContentResponse {
   return Object.assign(new GenerateContentResponse(), { candidates: [{ finishReason, content: { parts: [{ text }] } }] });
 }
@@ -49,6 +50,29 @@ test("actual Google SDK serializes the request and parses the response using an 
   assert.equal(config.responseMimeType, "application/json");
   assert.deepEqual(config.responseJsonSchema, GeminiResponseJsonSchema);
   assert.deepEqual(config.thinkingConfig, { thinkingLevel: "LOW" });
+});
+
+test("new and resumed Gemini turns use native schemas without duplicating them in prompt text", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "agent-games-native-prompts-"));
+  const store = new SqliteGameStore(join(dir, "game.sqlite"));
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const engine = fixtureGame();
+  await runGame(engine, new ConsoleMockClient(() => {}), { store });
+  const fallback = buildAgentPrompt("alex", 1, engine.state);
+  assert.match(fallback.systemPrompt, /AgentResponseSchema/);
+  assert.match(fallback.systemPrompt, /"properties"/);
+  let requests = 0;
+  const client = new GeminiClient({ apiKey: "test-key", model: "test-model", generateContent: async params => {
+    requests++;
+    assert.match(String(params.config!.systemInstruction), /schema supplied through the API/);
+    assert.doesNotMatch(String(params.config!.systemInstruction), /AgentResponseSchema|"properties"/);
+    assert.deepEqual(params.config!.responseJsonSchema, GeminiResponseJsonSchema);
+    return response(JSON.stringify({ reasoning: "Wait", actions: [] }));
+  } });
+  const restored = GameEngine.fromSnapshot(store.load()!.engine);
+  const result = await runGame(restored, client, { store, maxTicks: 2 });
+  assert.equal(result.resolvedTicks, 2);
+  assert.equal(requests, 20);
 });
 
 test("thinking level reads the environment, normalizes values, and allows explicit overrides", async t => {
@@ -111,7 +135,7 @@ test("Gemini failures retain raw output in SQLite and a resumed turn finishes wi
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "game.sqlite");
   let store = new SqliteGameStore(path);
-  const engine = new GameEngine({ seed: 1, agents: ["alex", "maya"].map(id => ({ id, name: id, archetype: "Patient" })) });
+  const engine = fixtureGame({ seed: 1, agents: ["alex", "maya"].map(id => ({ id, name: id, archetype: "Patient" })) });
   await assert.rejects(runGame(engine, new GeminiClient({ apiKey: "test-key", model: "test-model", generateContent: async () => response("BROKEN_JSON") }), { store }), /invalid JSON/);
   assert.equal(store.load()!.engine.stage, "prepared");
   assert.ok(store.load()!.pendingTurn!.prompts.every(p => p.response === null));
@@ -137,7 +161,7 @@ test("Gemini failures retain raw output in SQLite and a resumed turn finishes wi
 
 test("Zod still rejects structurally invalid Gemini JSON and enforces unsupported string-length limits", async () => {
   for (const payload of [{ reasoning: "No actions field" }, { reasoning: "Too long", actions: [{ type: "send_public_message", content: "x".repeat(401) }] }]) {
-    const engine = new GameEngine({ seed: 1 });
+    const engine = fixtureGame({ seed: 1 });
     const client = new GeminiClient({ apiKey: "test-key", model: "test-model", generateContent: async () => response(JSON.stringify(payload)) });
     await assert.rejects(runGame(engine, client, { maxTicks: 1 }));
     assert.equal(engine.state.publicFeed.length, 0);

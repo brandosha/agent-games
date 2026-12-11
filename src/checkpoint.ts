@@ -17,31 +17,34 @@ const publicFeed = z.array(z.discriminatedUnion("type", [
   z.object({ ...stamp, type: z.literal("public_message"), senderId: z.string(), content: z.string() }),
   z.object({ ...stamp, type: z.literal("foreign_message"), content: z.string() }),
   z.object({ ...stamp, type: z.literal("auction_closed"), winningPrice: int }),
+  z.object({ ...stamp, type: z.literal("auction_opened"), minimumBid: z.number().int().positive(), payout: z.number().int().positive() }),
   z.object({ ...stamp, type: z.literal("petition_created"), petitionId: z.string(), petitionerId: z.string(), targetId: z.string(), reason: z.string() }),
   z.object({ ...stamp, type: z.literal("petition_signed"), petitionId: z.string(), signerId: z.string() }),
   z.object({ ...stamp, type: z.literal("petition_executed"), petitionId: z.string(), petitionerId: z.string(), targetId: z.string(), creditsSeized: int, bondsSeized: int }),
-  z.object({ ...stamp, type: z.literal("funds_revealed"), totalA: int, totalB: int, backersA: z.array(z.string()), backersB: z.array(z.string()), eliminatedIds: z.array(z.string()) }),
+  z.object({ ...stamp, type: z.literal("fund_revealed"), total: int, losingContribution: int.optional(), contributorIds: z.array(z.string()), eliminatedIds: z.array(z.string()) }),
 ]));
 
 export interface PendingTurn {
   order: string[];
   prompts: Array<{ agentId: string; prompt: PromptPayload; response: z.infer<typeof AgentResponseSchema> | null }>;
 }
-export interface GameCheckpoint { version: 4; engine: EngineSnapshot; pendingTurn: PendingTurn | null }
+export interface GameCheckpoint { version: 6; engine: EngineSnapshot; pendingTurn: PendingTurn | null }
 
 export const GameCheckpointSchema: z.ZodType<GameCheckpoint> = z.object({
-  version: z.literal(4),
+  version: z.literal(6),
   engine: z.object({
-    version: z.literal(4), stage: z.enum(["ready", "prepared", "resolved"]), sequence: int,
+    version: z.literal(6), stage: z.enum(["ready", "prepared", "resolved"]), sequence: int,
     nextId: z.number().int().positive(), randomState: z.number().int().min(1).max(0xffffffff),
     responseLog: z.array(z.object({ agentId: z.string(), tick: z.number().int().positive(), response: AgentResponseSchema })),
     pendingMemorySummaries: z.array(z.object({ agentId: z.string(), throughTick: z.number().int().positive(), source: z.string() })),
     state: z.object({
       tick: z.number().int().positive(),
+      startingBalances: z.record(z.string(), int),
+      bondAuction: z.object({ minimumBid: z.number().int().positive(), payout: z.number().int().positive() }),
       agents: z.record(z.string(), z.object({
         id: z.string(), name: z.string(), archetype: z.string(), status: z.enum(["ALIVE", "ELIMINATED"]),
         walletBalance: int, holdsBond: z.boolean(), escrowBid: z.object({ amount: z.number().int().positive(), tickPlaced: z.number().int().positive() }).nullable(),
-        survivalFund: z.object({ choice: z.enum(["A", "B"]).nullable(), deposited: int }), memorySummary: z.string(), memoryThroughTick: int,
+        survivalFund: z.object({ deposited: int }), memorySummary: z.string(), memoryThroughTick: int,
       })),
       publicFeed,
       directMessages: z.array(z.object({ ...stamp, senderId: z.string(), recipientId: z.string(), content: z.string() })),
@@ -63,6 +66,9 @@ export const GameCheckpointSchema: z.ZodType<GameCheckpoint> = z.object({
   const ids = Object.keys(state.agents);
   if (ids.length < 2 || ids.some(id => !id || state.agents[id]!.id !== id)) {
     ctx.addIssue({ code: "custom", message: "Invalid agent roster" });
+  }
+  if (Object.keys(state.startingBalances).length !== ids.length || ids.some(id => !Object.hasOwn(state.startingBalances, id))) {
+    ctx.addIssue({ code: "custom", message: "Starting balance assignments must match the roster" });
   }
   const pending = checkpoint.pendingTurn;
   for (const job of checkpoint.engine.pendingMemorySummaries) {

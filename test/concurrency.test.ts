@@ -1,3 +1,4 @@
+import { fixtureGame } from "./fixtures.js";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -18,13 +19,13 @@ function setup(t: TestContext) {
   const path = join(dir, "game.sqlite");
   const store = new SqliteGameStore(path);
   t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
-  const create = () => new GameEngine({ seed: 123, agents: ["a", "b", "c"].map(id => ({ id, name: id, archetype: "Patient" })) });
+  const create = () => fixtureGame({ seed: 123, agents: ["a", "b", "c"].map(id => ({ id, name: id, archetype: "Patient" })) });
   return { path, store, engine: create(), create };
 }
 const answer = (id: string): AgentResponse => ({ reasoning: `Reasoning ${id}`,
   actions: [{ type: "send_public_message", content: `Hello ${id}` }] });
-const survive: ModelClient = { async generate(_prompt, { tick }) {
-  return { reasoning: "Survive", actions: tick % 10 === 1 ? [{ type: "deposit_survival_fund", fund: "A", amount: 15 }] : [] };
+const survive: ModelClient = { async generate(_prompt, { tick, agentId }) {
+  return { reasoning: "Survive", actions: tick % 10 === 1 ? [{ type: "deposit_survival_fund", amount: agentId === "c" ? 14 : 15 }] : [] };
 } };
 
 test("all players start together, successes checkpoint as they arrive, and resolution retains shuffled order", { timeout: 3000 }, async t => {
@@ -214,7 +215,7 @@ test("failed summary waits for late successes and resume retries only unfinished
 test("backlogged intervals preserve per-player memory order and obey the tick limit", async t => {
   const { store, engine } = setup(t);
   await runGame(engine, survive, { store, maxTicks: 20 });
-  assert.equal(engine.pendingMemorySummaries.length, 6);
+  assert.equal(engine.pendingMemorySummaries.length, 5);
   const laterJob = engine.pendingMemorySummaries.find(job => job.agentId === "a" && job.throughTick === 20)!;
   const firstJob = engine.pendingMemorySummaries.find(job => job.agentId === "a" && job.throughTick === 10)!;
   assert.throws(() => engine.completeMemorySummary(laterJob, { summary: "Too early" }), /Older memory/);
@@ -229,10 +230,10 @@ test("backlogged intervals preserve per-player memory order and obey the tick li
   await runGame(engine, client, { store, maxTicks: 10 });
   assert.equal(seen.length, 3);
   assert.ok(seen.every(key => key.endsWith(":10")));
-  assert.equal(engine.pendingMemorySummaries.length, 3);
+  assert.equal(engine.pendingMemorySummaries.length, 2);
   assert.throws(() => engine.completeMemorySummary(firstJob, { summary: "Duplicate" }), /not pending/);
   await runGame(engine, client, { store, maxTicks: 20 });
-  assert.equal(seen.length, 6);
+  assert.equal(seen.length, 5);
   assert.equal(engine.pendingMemorySummaries.length, 0);
-  for (const agent of Object.values(engine.state.agents)) assert.equal(agent.memorySummary, `Memory ${agent.id} 20`);
+  for (const agent of Object.values(engine.state.agents)) assert.equal(agent.memorySummary, `Memory ${agent.id} ${agent.id === "c" ? 10 : 20}`);
 });

@@ -9,7 +9,7 @@ export const AgentActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("place_bond_bid"), amount: z.number().int().positive() }),
   z.object({ type: z.literal("create_petition"), targetId: z.string(), reason: z.string().min(1).max(200) }),
   z.object({ type: z.literal("sign_petition"), petitionId: z.string() }),
-  z.object({ type: z.literal("deposit_survival_fund"), fund: z.enum(["A", "B"]), amount: z.number().int().positive() }),
+  z.strictObject({ type: z.literal("deposit_survival_fund"), amount: z.number().int().positive() }),
 ]);
 
 export const AgentResponseSchema = z.object({

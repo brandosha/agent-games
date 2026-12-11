@@ -18,14 +18,16 @@ export function inspectPlayerState(checkpoint: GameCheckpoint, agentId: AgentId)
   let state = saved;
   let eliminatedAt: PlayerStateReport["eliminatedAt"] = null;
   if (agent.status === "ELIMINATED") {
-    const elimination = saved.publicFeed.filter(e => e.type === "funds_revealed" && e.eliminatedIds.includes(agentId)).sort(chronological)[0];
+    const elimination = saved.publicFeed.filter(e => e.type === "fund_revealed" && e.eliminatedIds.includes(agentId)).sort(chronological)[0];
     if (!elimination) throw new Error(`No elimination event found for player ${agentId}`);
     eliminatedAt = { tick: elimination.tick };
     state = structuredClone(saved);
     state.tick = elimination.tick;
+    const terms = saved.publicFeed.filter(e => e.type === "auction_opened" && e.tick <= elimination.tick).sort(chronological).at(-1);
+    if (terms?.type === "auction_opened") state.bondAuction = { minimumBid: terms.minimumBid, payout: terms.payout };
     // Reconstruct the public roster at elimination; later ticks remain outside this perspective.
-    const eliminatedIds = new Set(saved.publicFeed.filter(e => e.type === "funds_revealed" && chronological(e, elimination) <= 0)
-      .flatMap(e => e.type === "funds_revealed" ? e.eliminatedIds : []));
+    const eliminatedIds = new Set(saved.publicFeed.filter(e => e.type === "fund_revealed" && chronological(e, elimination) <= 0)
+      .flatMap(e => e.type === "fund_revealed" ? e.eliminatedIds : []));
     for (const [id, entry] of Object.entries(state.agents)) entry.status = eliminatedIds.has(id) ? "ELIMINATED" : "ALIVE";
   }
   return {
