@@ -162,7 +162,7 @@ test("summary failure preserves the resolved tick and resumes only unfinished su
     try {
       const rows = db.prepare("SELECT status, response_json FROM model_calls WHERE kind = 'memory_summary'").all();
       assert.equal(rows.filter(row => row.status === "completed").length, 3);
-      assert.equal(rows.filter(row => row.status === "error").length, 1);
+      assert.equal(rows.filter(row => row.status === "error").length, 2);
     } finally { db.close(); }
   } finally { store.close(); }
 });

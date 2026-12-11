@@ -67,13 +67,13 @@ test("request metadata persists for successful and malformed responses and scrip
     const db = new DatabaseSync(path, { readOnly: true });
     try {
       const rows = db.prepare("SELECT status, metadata_json FROM model_calls").all();
-      assert.equal(rows.length, 3);
+      assert.equal(rows.length, 4);
       assert.equal(rows[0]!.status, "error");
       for (const row of rows) assert.equal(JSON.parse(String(row.metadata_json)).cachedInputTokens, 1500);
     } finally { db.close(); }
     await runGame(engine, { async generate() { return valid; } }, { store, maxTicks: 2, usageSummary: summary });
-    assert.equal(summary.calls, 5);
-    assert.equal(summary.cacheReportedCalls, 3);
+    assert.equal(summary.calls, 6);
+    assert.equal(summary.cacheReportedCalls, 4);
   } finally { store.close(); }
 });
 

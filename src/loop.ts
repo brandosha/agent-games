@@ -9,7 +9,7 @@ import type { ModelUsageContext, ModelUsageSummary } from "./usage.js";
 
 export interface ModelContext extends ModelUsageContext { agentId: AgentId; tick: number }
 export interface ModelClient {
-  /** Return null to stop cleanly without resolving the current tick. */
+  /** Return null to stop without resolving the tick, after other in-flight queries settle. */
   generate(prompt: PromptPayload, context: ModelContext): Promise<unknown>;
   summarize?: MemorySummarizer;
 }
@@ -51,31 +51,42 @@ export async function runGame(engine: GameEngine, client: ModelClient, options: 
   if (!saved) save();
   const summarize = options.memorySummarizer ?? client.summarize?.bind(client);
   const drainSummaries = async () => {
-    while (summarize && engine.pendingMemorySummaries.length > 0) {
-      const job = engine.pendingMemorySummaries[0]!;
-      if (job.throughTick > maxTicks) return;
-      const prompt = buildMemorySummaryPrompt(job, engine.state.agents[job.agentId]!.memorySummary);
-      const call: ModelCall = { id: randomUUID(), agentId: job.agentId, tick: job.throughTick, prompt,
-        kind: "memory_summary", status: "pending", response: null, error: null };
-      save(call);
-      try {
-        const raw = await summarize(prompt, { agentId: job.agentId, tick: job.throughTick,
-          reportMetadata: metadata => { call.metadata = metadata; } });
-        call.response = raw;
-        const parsed = MemorySummarySchema.parse(raw);
-        engine.completeMemorySummary(job, parsed);
-      } catch (error) {
-        if (error instanceof ModelOutputError) call.response = error.response;
-        call.status = "error";
-        call.error = error instanceof Error ? error.message : String(error);
+    while (summarize) {
+      // Different players can summarize independently. A player's later interval
+      // must wait for their earlier cumulative memory to complete.
+      const earliestByPlayer = new Map<string, typeof engine.pendingMemorySummaries[number]>();
+      for (const job of engine.pendingMemorySummaries) {
+        if (job.throughTick > maxTicks) continue;
+        const previous = earliestByPlayer.get(job.agentId);
+        if (!previous || job.throughTick < previous.throughTick) earliestByPlayer.set(job.agentId, job);
+      }
+      if (earliestByPlayer.size === 0) return;
+      const outcomes = await Promise.allSettled([...earliestByPlayer.values()].map(async job => {
+        const prompt = buildMemorySummaryPrompt(job, engine.state.agents[job.agentId]!.memorySummary);
+        const call: ModelCall = { id: randomUUID(), agentId: job.agentId, tick: job.throughTick, prompt,
+          kind: "memory_summary", status: "pending", response: null, error: null };
+        save(call);
+        try {
+          const raw = await summarize(prompt, { agentId: job.agentId, tick: job.throughTick,
+            reportMetadata: metadata => { call.metadata = metadata; } });
+          call.response = raw;
+          const parsed = MemorySummarySchema.parse(raw);
+          engine.completeMemorySummary(job, parsed);
+        } catch (error) {
+          if (error instanceof ModelOutputError) call.response = error.response;
+          call.status = "error";
+          call.error = error instanceof Error ? error.message : String(error);
+          options.usageSummary?.record(call.metadata);
+          save(call);
+          throw error;
+        }
+        call.status = "completed";
         options.usageSummary?.record(call.metadata);
         save(call);
-        throw error;
-      }
-      call.status = "completed";
-      options.usageSummary?.record(call.metadata);
-      save(call);
-      summariesGenerated++;
+        summariesGenerated++;
+      }));
+      const failure = outcomes.find(outcome => outcome.status === "rejected");
+      if (failure?.status === "rejected") throw failure.reason;
     }
   };
   const result = (reason: LoopResult["reason"]): LoopResult => ({ reason, resolvedTicks, promptsSent, winnerId: engine.winnerId, summariesGenerated });
@@ -99,8 +110,10 @@ export async function runGame(engine: GameEngine, client: ModelClient, options: 
       }
       if (refreshed) save();
     }
-    for (const entry of pendingTurn.prompts) {
-      if (entry.response !== null) continue;
+    const unanswered = pendingTurn.prompts.filter(entry => entry.response === null);
+    // The console preview deliberately prints just one prompt without model requests.
+    const batch = client instanceof ConsoleMockClient ? unanswered.slice(0, 1) : unanswered;
+    const outcomes = await Promise.allSettled(batch.map(async entry => {
       const { agentId, prompt } = entry;
       const call: ModelCall = { id: randomUUID(), agentId, tick, prompt, kind: "turn", status: "pending", response: null, error: null };
       save(call);
@@ -122,8 +135,14 @@ export async function runGame(engine: GameEngine, client: ModelClient, options: 
       call.status = response === null ? "stopped" : "completed";
       options.usageSummary?.record(call.metadata);
       save(call);
-      if (response === null) return result("client_stopped");
-    }
+      return response;
+    }));
+    // Wait for every request, including after a failure, so late successes are
+    // checkpointed before callers close the store or retry the pending tick.
+    // Resolution order remains the saved shuffled order, not completion order.
+    const failure = outcomes.find(outcome => outcome.status === "rejected");
+    if (failure?.status === "rejected") throw failure.reason;
+    if (outcomes.some(outcome => outcome.status === "fulfilled" && outcome.value === null)) return result("client_stopped");
     const submissions = new Map(pendingTurn.prompts.map(entry => [entry.agentId, entry.response]));
     engine.resolveTick(submissions, pendingTurn.order);
     pendingTurn = null;

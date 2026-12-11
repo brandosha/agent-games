@@ -76,7 +76,7 @@ test("partial responses and failed model calls persist; resume queries only unan
     const db = new DatabaseSync(path, { readOnly: true });
     try {
       const calls = db.prepare("SELECT status, response_json, error FROM model_calls").all();
-      assert.equal(calls.length, 4);
+      assert.equal(calls.length, 5); // All three original queries start, then two failed calls retry.
       assert.ok(calls.some(c => c.status === "error" && c.error === "Simulated interruption"));
       assert.ok(calls.some(c => String(c.response_json).includes("Private saved response")));
     } finally { db.close(); }

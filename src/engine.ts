@@ -108,13 +108,18 @@ export class GameEngine {
   get nextTick(): number { return this.state.tick + Number(this.stage === "resolved"); }
 
   completeMemorySummary(job: MemorySummaryJob, raw: unknown): void {
-    const pending = this.pendingMemorySummaries[0];
-    if (!pending || pending.agentId !== job.agentId || pending.throughTick !== job.throughTick) throw new Error("Memory summaries must complete in queue order");
+    const index = this.pendingMemorySummaries.findIndex(p =>
+      p.agentId === job.agentId && p.throughTick === job.throughTick && p.source === job.source);
+    if (index < 0) throw new Error("Memory summary job is not pending");
+    if (this.pendingMemorySummaries.some(p => p.agentId === job.agentId && p.throughTick < job.throughTick)) {
+      throw new Error("Older memory summaries for this player must complete first");
+    }
     const { summary } = MemorySummarySchema.parse(raw);
     const agent = this.state.agents[job.agentId]!;
+    if (agent.memoryThroughTick >= job.throughTick) throw new Error("Memory summary would overwrite newer memory");
     agent.memorySummary = summary;
     agent.memoryThroughTick = job.throughTick;
-    this.pendingMemorySummaries.shift();
+    this.pendingMemorySummaries.splice(index, 1);
   }
 
   /** Queue an explicit public message without advancing the clock or charging any agent.
