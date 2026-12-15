@@ -1,0 +1,122 @@
+# Agent Republic operator guide
+
+This guide covers the local CLI. The [game spec](SPEC.md) describes the rules, and the [implementation guide](IMPLEMENTATION.md) describes the agent interface and persistence model.
+
+## Set up a run
+
+Use Node.js 24 or later and run commands from the repository root. Choose a database path you can keep between sessions. Every command takes `--run`; `--db` overrides `AGENT_REPUBLIC_DB`. If neither is set, the CLI uses `agent-republic.sqlite` in the current directory.
+
+```sh
+npm ci
+npm run build
+
+run_dir="$HOME/.agent-republic/valley-01"
+mkdir -p "$run_dir"
+export AGENT_REPUBLIC_DB="$run_dir/run.sqlite"
+npm run --silent agent-republic -- --help
+```
+
+Give `init` a JSON array of exactly ten profiles. The following generates a starter roster. Edit the traits to give the players different ambitions before initializing a playtest.
+
+```sh
+node - > "$run_dir/founders.json" <<'NODE'
+const names = ['Mara', 'Ivo', 'Nell', 'Ada', 'Ren', 'Eli', 'Sol', 'Uma', 'Tao', 'Wren'];
+const founders = names.map(name => ({
+  id: name.toLowerCase(),
+  name,
+  principle: 'Keep essential businesses open.',
+  ambition: 'Build a reputation as a reliable supplier.',
+  reluctance: 'Avoid promises that depend on untested suppliers.',
+  allies: 'Find trading partners who keep their word.',
+  pastime: 'Collect unusual inventions.'
+}));
+console.log(JSON.stringify(founders, null, 2));
+NODE
+
+npm run --silent agent-republic -- init --run valley-01 --seed 42 --file "$run_dir/founders.json"
+npm run --silent agent-republic -- status --run valley-01
+```
+
+`id` is the stable identifier used by commands. The engine assigns the profiles to founding nodes A–J in file order, draws ages from the seed, and sets starting assets. `init` rejects an existing run name. A private recipe key is generated and stored with the run unless `AGENT_REPUBLIC_RECIPE_KEY` is set when initializing. Keep the database private because it contains private player records and that key.
+
+## Collect and advance a turn
+
+1. Run `status` to check the saved `day`, `phase`, outstanding player IDs, and any pending replacement. The `treasuryCents` field is in cents; money amounts submitted in player actions are in dollars.
+2. Use `collect` for Codex players and `submit` for scripted or manually authored responses. They can fill different slots in the same phase. The engine records one submission per player and phase.
+3. Run `advance` when the day has its inputs. It resolves the day and opens the next day, or pauses if a replacement is needed. After an election day, the next morning starts with the winners already in office.
+
+### Collect with Codex
+
+```sh
+npm run --silent agent-republic -- collect --run valley-01 --player mara --model luna
+npm run --silent agent-republic -- collect --run valley-01 > "$run_dir/collection-day-1.json"
+```
+
+`luna` is the default when `--model` is omitted. Omit `--player` to collect from outstanding players in the current phase. A live turn requires working Codex authentication, network access, and access to the chosen model. A collector failure leaves that player's slot outstanding. Check `status` and either retry collection or submit JSON manually. The collector may stop a batch early when the first player fails.
+
+The output is one JSON object with the run, day, phase, model, and a receipt for each attempted player. A successful receipt includes the submission ID and `valid`. When Codex emits audit events, the receipt includes its reasoning summaries, tool calls and arguments, errors, thread ID, and usage. `expected: false` flags activity outside the configured Agent Republic MCP tools. Save stdout to keep the audit. Treat audit files as private operator data.
+
+### Submit JSON manually
+
+Use `snapshot` to inspect the chosen player's dossier and response schema before preparing a turn. For an action submission, pass the full ordered `actions` array and a private `journal`. An empty array is valid. The example uses stdin; pass a path to `--file` to submit a saved file.
+
+```sh
+npm run --silent agent-republic -- snapshot --run valley-01 --player mara > "$run_dir/mara-dossier.json"
+npm run --silent agent-republic -- submit --run valley-01 --day 1 --phase actions --player mara --file - <<'JSON'
+{"actions":[{"type":"manual_production","name":"Wood"}],"journal":"I am hopeful. Short term: make Wood. Medium term: find a supplier. Long term: build a business that keeps people employed."}
+JSON
+```
+
+Use an open slot if you run this example after collecting model responses. A receipt with `valid: true` confirms the response envelope passed validation. Individual actions can still fail during resolution. A malformed response is recorded and occupies the slot. Repeating the exact payload returns its existing receipt; a different payload for the same slot is rejected.
+
+On election day, `status` lists the contested seats in `electionOffices`. Add one `vote` action to the player's usual submission, alongside their other actions and journal. For example, on day 5:
+
+```sh
+npm run --silent agent-republic -- submit --run valley-01 --day 5 --phase actions --player mara --file - <<'JSON'
+{"actions":[{"type":"vote","votes":{"president":"mara","vp":"ivo","judge":"nell"}},{"type":"manual_production","name":"Clay"}],"journal":"Short term: make Clay. Medium term: find buyers. Long term: build a business that keeps people employed."}
+JSON
+```
+
+Leave a race out of the `votes` object to abstain in that race. A batch without `vote` abstains in every race. Sitting officials keep their powers on election day. Winners take office before the next day's dossiers are available. On day 5 the seats are still vacant, and the first officials take office on day 6.
+
+### Close collection and resolve
+
+```sh
+npm run --silent agent-republic -- status --run valley-01
+npm run --silent agent-republic -- advance --run valley-01
+```
+
+With outstanding submissions, `advance` reports the missing slots. To explicitly finish a daily action window with missing submissions, use the following command in place of ordinary advancement. Missing players get no actions or journal that day and see a warning in their next dossier.
+
+```sh
+npm run --silent agent-republic -- advance --run valley-01 --close-action-collection
+```
+
+An accepted advance writes the phase outcome and checkpoint to the database. After a restart, use the same database and run ID and start with `status`.
+
+## Replace an eliminated player
+
+If `status.replacement` names a player, the engine is paused. Create `newcomer.json` containing a single profile object with the same fields as a founder. Give the newcomer an unused player ID, then pass the eliminated player's ID to `--eliminated`.
+
+```sh
+npm run --silent agent-republic -- replace --run valley-01 --eliminated mara --file "$run_dir/newcomer.json"
+npm run --silent agent-republic -- advance --run valley-01
+```
+
+`replace` installs the newcomer and clears the vacancy. `advance` resumes the interrupted phase. The newcomer first submits actions the next day. A restart while the vacancy is pending still requires the replacement before the game can advance.
+
+## Inspect and replay
+
+```sh
+npm run --silent agent-republic -- inspect --run valley-01 --limit 20
+npm run --silent agent-republic -- inspect --run valley-01 --after 20 --limit 20
+npm run --silent agent-republic -- submissions --run valley-01 --day 1 --phase actions
+npm run --silent agent-republic -- verify-replay --run valley-01
+```
+
+- `inspect` returns events in ascending record ID order. For the next page, pass the previous response's `next` value to `--after`. Stop when `next` is `null`. The example uses `20` as an illustration; event IDs can have gaps. The default page size is 50 and the maximum is 100.
+- `submissions` returns the raw action batches, including any ballots, alongside the journals, source, and envelope validation flag. A missed turn recorded by explicit collection closure has `raw: null`.
+- `snapshot` returns the current authorized view for one active player during collection. It includes the dossier and visible history used by MCP. See [local MCP debugging](IMPLEMENTATION.md#agent-tools-and-visibility) for launching the server with that snapshot.
+- `verify-replay` replays saved inputs in a temporary database and checks the resulting state and events against the saved run. It returns `matched: true` with an event count when they agree.
+
+`inspect` and `submissions` are operator views and can contain private information, including journals or messages. Store exports alongside the private run database.

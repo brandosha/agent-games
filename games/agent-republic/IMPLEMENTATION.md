@@ -2,11 +2,33 @@
 
 The [game mechanics spec](SPEC.md) defines the simulation rules. The [social graph rules](SOCIAL_GRAPH.md) define contact and replacement behavior. This guide specifies the agent interface, data storage, and operator controls.
 
+The [operator guide](OPERATOR.md) walks through CLI setup, collection, manual submissions, elections, replacements, inspection, and replay.
+
+## Run locally
+
+Build from the repository root using Node.js 24 or later. Supply `founders.json` as an array of ten profiles. Each profile has string fields `id`, `name`, `principle`, `ambition`, `reluctance`, `allies`, and `pastime`.
+
+```sh
+npm ci
+npm run build
+export AGENT_REPUBLIC_DB=/private/tmp/valley-01.sqlite
+npm run agent-republic -- init --run valley-01 --seed 42 --file founders.json
+npm run agent-republic -- status --run valley-01
+npm run agent-republic -- collect --run valley-01 --player mara --model luna
+npm run agent-republic -- verify-replay --run valley-01
+```
+
+Replace `mara` with a founder ID from the file. `collect` uses the Codex TypeScript SDK and defaults to `luna`. Omit `--player` to collect submissions for the remaining players in the open phase. The collector reports model or tool errors and leaves failed turn slots open for the operator. It stores received final responses even if the submission is invalid. Use Codex login credentials or the SDK's API key environment variables for a live run.
+
+Each player's receipt in `collect` includes an operator-only `audit` object. It reports the Codex thread ID, token usage when available, reasoning summaries returned by the SDK, and observed tool calls with their arguments, latest status, and errors. Calls outside the four Agent Republic MCP tools are marked `expected: false`, including observed shell commands, searches, and file changes. Streamed items remain in the audit if the turn fails. The receipt reports call metadata and omits MCP response bodies and shell output. Save command output if you want to retain the audits.
+
 ## Dossier and submission format
 
 Use the exact [shared base prompt](PLAYER_PROFILES.md#base-prompt-and-dossier-tools) for every player. The [profile guide](PLAYER_PROFILES.md#dossier-and-private-profile) defines the objective, profile, and journal language that the dossier supplies.
 
 Each player submits one JSON object per turn. A daily action submission has an ordered `actions` array and a private `journal` string. Accept an empty array when the player takes no actions. Use the array's order as submission order when the game rules require it. A sealed labor bid specifies `factory_id`, `tier`, `quantity`, and `max_bid`.
+
+On election days, include `vote` in the action schema. It takes a `votes` object whose optional keys are the contested offices (`president`, `vp`, `judge`) and whose values are player IDs. Accept at most one valid `vote` action per player. Keep ballots private, including while a replacement pauses the tick. At the next morning's transition, publish counted totals and seat the winners using the election day's player order for ties. Deliver any reports for the incoming offices after seating the winners.
 
 Include the compact, exact JSON schema in the dossier so it can be used on the only submission attempt. Include the action types available to that player in that phase, with their required fields, types, and allowed values. Put longer examples and edge cases in `get_action_help`.
 
@@ -27,6 +49,17 @@ The history view includes public records and private records this player is auth
 
 Apply the same visibility checks to direct record lookups and paginated results. Bind each history cursor to the authorized player, simulation, turn snapshot, and query. A cursor copied from another player must fail even if the query filters match. Repeated dossier reads for the same turn use the same snapshot.
 
+The collector writes a private, prefiltered snapshot per player and gives the MCP process `AGENT_REPUBLIC_PLAYER` and `AGENT_REPUBLIC_SNAPSHOT` via its stdio server configuration. The server checks that the player in the environment matches the snapshot. The snapshot and the two environment values are sufficient to serve every MCP query. The MCP process receives no operator database path or recipe key. The collector launches each turn in a temporary directory and removes the snapshot afterward.
+
+For local MCP debugging, generate a snapshot as operator and launch the same stdio server:
+
+```sh
+npm run --silent agent-republic -- snapshot --run valley-01 --player mara > /private/tmp/mara-turn.json
+AGENT_REPUBLIC_PLAYER=mara AGENT_REPUBLIC_SNAPSHOT=/private/tmp/mara-turn.json node dist/games/agent-republic/src/mcp.js
+```
+
+Keep manually exported snapshots private. They contain the selected player's dossier and visible history.
+
 ## Good identifiers
 
 - Base good ID is `hash("base:" + caseFold(name))`. Fold the name's case for the hash and preserve the original capitalization in the public catalog.
@@ -40,7 +73,9 @@ Store the current simulation state and its history in the same database. The ope
 - Save each submitted response as received, including the ordered actions, journal, and any malformed or rejected input. Identify it by simulation, day, phase, and player. Keep it after that player dies or is replaced.
 - Record each action's outcome, including its effective payload, settled amount or quantity, errors, and warnings. Keep the original text and the delivered version when a message is truncated. Store completed public and private events so the operator can reconstruct what happened and the engine can answer authorized history queries.
 - Checkpoint the current day and phase, player and game state, pending actions and deliveries, and seeded random state. Commit resolved outcomes and the corresponding checkpoint in one database transaction. On restart, resume from the saved phase with any submissions already received and apply each action at most once. Reuse the private recipe key configured for the simulation.
-- Record the rules version, simulation seed, and original inputs needed for replay, including founder and replacement profiles, ballots, daily submissions, and explicit closures of action collection. Replay from those inputs without calling the agents again. With the same rules and recipe key, replay should reproduce action outcomes and the resulting game state.
+- Record the rules version, simulation seed, and original inputs needed for replay, including founder and replacement profiles, daily submissions with any ballots, and explicit closures of action collection. Replay from those inputs without calling the agents again. With the same rules and recipe key, replay should reproduce action outcomes and the resulting game state. Rules version 2 uses daily ballot actions. Earlier development runs with a separate ballot phase remain available through `inspect` and `submissions`. Playing or verifying replay under version 2 requires a new run.
+
+Operator commands `inspect` and `submissions` expose persisted events and raw submissions. `inspect` accepts `--after` and `--limit` to page through the run. `verify-replay` recomputes state and events in a temporary database and compares them with the saved run.
 
 ### Settlement checks
 

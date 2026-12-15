@@ -9,10 +9,13 @@
     "start": "npm run build && node dist/src/main.js",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node --test dist/test/*.test.js"
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "agent-republic": "node dist/games/agent-republic/src/cli.js"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@openai/codex-sdk": "^0.177.4",
     "zod": "^4.0.0"
   },
   "devDependencies": {

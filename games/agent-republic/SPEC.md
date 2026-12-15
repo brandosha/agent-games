@@ -48,7 +48,7 @@ The engine maintains a catalog keyed by hashed good ID. Each entry stores the go
 ### 1. Information and action submission
 
 - At the start of each day, shuffle the active players once using the simulation's seeded random number generator. Use that order to process player actions within each applicable step and to break ties between players when no more specific rule applies. A player earlier in the order has priority. Use the same order throughout the day.
-- On election days, collect and resolve ballots before delivering private reports or collecting daily actions. The new officeholders can act in their roles that day.
+- On election days, include the contested offices in the daily dossier. Players can include one ballot in their daily action batch. Sitting officials retain their powers that day unless they leave office under the ordinary rules.
 - Show all players yesterday's displays and deliver yesterday's DMs to their recipients. Deliver yesterday's itemized Treasury transfer audit privately to the sitting VP. Deliver any subpoena results due today privately to the sitting Judge.
 - Each player submits one ordered batch of daily actions and a private journal entry after receiving the day's information. They may submit a journal with no actions. Collect the submissions simultaneously. Players cannot revise a submission or respond to another player's submission that day. Resolve the submitted actions in the phase order below, using the daily player order and the order of actions within each submission where applicable.
 - Record validation errors and resolution warnings for the individual actions they affect. Reject invalid actions and continue processing the remaining actions under the normal rules. In the player's next daily prompt and dossier, show a private action report that identifies each affected action, explains what happened, and states whether it was rejected or processed with a change.
@@ -112,16 +112,16 @@ A factory produces one kind of good already registered through manual production
 
 ### 6. Population, aging, and contacts
 
-1. Calculate `unemployed = employable population − workers hired across all tiers`. If reporting an unemployment rate, use the employable population as its denominator and report zero when there is no employable population. Starting on day 5 after the first election, subtract `floor(0.1 × unemployed)` from citizen population `P` each day, with a minimum population of zero. Skip this deduction on days 1 through 4.
+1. Calculate `unemployed = employable population − workers hired across all tiers`. If reporting an unemployment rate, use the employable population as its denominator and report zero when there is no employable population. Starting on day 5, the first election day, subtract `floor(0.1 × unemployed)` from citizen population `P` each day, with a minimum population of zero. Skip this deduction on days 1 through 4.
 2. Add two citizens per house authorized and paid for in phase 2.
 3. Apply player aging and illness. Eliminate and replace each player still ill when their recovery deadline expires.
 4. Save an itemized record of today's Treasury transfers for the VP's private audit tomorrow.
 
 ## Elections
 
-All three offices are vacant on days 1 through 4. Hold the first election on day 5 and another every 20 days thereafter (days 25, 45, 65, and so on). Each active player casts one vote for an active player for each of the three offices.
+All three offices are vacant until the first winners take office on day 6. Hold the first election on day 5 and another every 20 days thereafter (days 25, 45, 65, and so on). Each player can include one ballot in their action batch on an election day, casting at most one vote for each contested office. Omit a race to abstain in it.
 
-Tally the same set of ballots in office order. Resolve President first, then Vice President, then Judge. For each office, the eligible player with the most votes wins. If eligible players tie for the most votes, the one earliest in that day's randomized player order wins. An election winner is ineligible for the remaining offices, and votes cast for that player in a later race are skipped. The election fills all three offices in sequence, with at most one office per player. After a regular or special election, publish the counted vote totals for each contested office and its winner.
+Tally the ballots after the election day's actions and aging finish. A valid ballot remains counted if its voter is later eliminated that day. An eligible candidate must have been active at the start of the election day and remain active at the tally. Resolve President first, then Vice President, then Judge. For each office, the eligible player with the most votes wins. If eligible players tie for the most votes, the one earliest in the election day's randomized player order wins. An election winner is ineligible for the remaining offices, and votes cast for that player in a later race are skipped. Winners take office the next morning before private reports are delivered, and the counted vote totals and winners become public then.
 
 ### Resignation, impeachment, and special elections
 
@@ -129,7 +129,7 @@ Tally the same set of ballots in office order. Resolve President first, then Vic
 - A sitting official may propose the impeachment of another sitting official. The third officeholder can ratify the proposal with one vote. The proposer and the targeted official cannot supply that ratifying vote.
 - A player who holds no office may propose the impeachment of a sitting official. Ratification requires votes from at least two-thirds of all players who hold no office, rounded up to a whole vote. Each eligible player can contribute one ratifying vote per motion.
 - A motion filed on day `D` expires at the start of day `D + 15`, or immediately when its target leaves the office named in the motion. Expired motions cannot be ratified.
-- Ratification immediately removes the target from office. A vacancy caused by resignation, impeachment, death, or bankruptcy triggers a special election the next day. A special election fills only the vacated offices. Apply the regular vote count, office order, and daily tiebreaker, and exclude players who already hold an office. If a regular election is scheduled for that day, it fills all three offices in one election.
+- Ratification immediately removes the target from office. A vacancy caused by resignation, impeachment, death, or bankruptcy triggers a special election the next day if the seat is still vacant after that day's tally. A special election fills only the vacated offices. Apply the regular vote count, office order, and daily tiebreaker, and exclude players who already hold an office. If a regular election is scheduled for that day, it fills all three offices in one election.
 
 ## Court timing and subpoenas
 
@@ -196,8 +196,9 @@ The lawsuit filing fee is `max(3, P / 20)` dollars, where `P` is the citizen pop
 - If 20 workers are unemployed on both day 4 and day 5, unemployment causes no loss on day 4 and reduces population by two on day 5 before housing is added.
 - A healthy player who ages from 89 to 90 in phase 6 has a 6.561% chance of falling ill that day. If the recovery fee is assessed at age 90 while players hold $1,000 and the Treasury holds $250, the fee is $125.
 - A player who falls ill on day 8 can pay to recover through phase 1 of day 13. Payment clears the illness and burns the fee. If the original illness persists through phase 6 of day 13, the player dies, their remaining assets are discarded, and a newcomer replaces them.
-- On election day, A and B tie for President and A appears earlier in the daily order, so A wins. If A also gets the most VP votes and B has the most among the remaining players, B wins VP. The Judge tally skips votes for A and B.
-- If the President proposes impeaching the Judge and the VP ratifies it on day 8, the Judge leaves office immediately and the special election for Judge runs on day 9. If a non-officeholder proposes the impeachment and seven players hold no office, five ratifying votes are required.
+- On election day, A and B tie for President and A appears earlier in the election day's order, so A wins. If A also gets the most VP votes and B has the most among the remaining players, B wins VP. The Judge tally skips votes for A and B. All winners take office the next morning.
+- On day 25, the sitting President submits a ballot and a Treasury transfer in the same batch. The transfer is processed under their authority on day 25. The winner takes office on day 26.
+- If the President proposes impeaching the Judge and the VP ratifies it on day 8, the Judge leaves office immediately. Players vote for Judge in their day 9 action batches, and the winner takes office on day 10. If a non-officeholder proposes the impeachment and seven players hold no office, five ratifying votes are required.
 - A motion filed on day 8 expires at the start of day 23 unless the target leaves the office earlier. If the target goes bankrupt on day 10, the motion expires then and the special election is on day 11.
 - If the VP resigns on day 10, the seat is immediately vacant and any impeachment motion targeting that VP expires. The former VP remains an active player, and a special election for VP runs on day 11.
 - A bill signed on day 8 is public and in effect on day 8. A sales tax change made directly by the VP on day 8 is used for that day's Citizen Market.
