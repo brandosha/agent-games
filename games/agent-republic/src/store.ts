@@ -3,12 +3,18 @@ import { DatabaseSync } from "node:sqlite";
 import { advanceState, parse } from "./engine.js";
 import { ensure } from "./economy.js";
 import { insertReplacement } from "./government.js";
-import { initialize, profileSchema, submissionSchema, type Event, type Phase, type State } from "./model.js";
+import { initialize, profileSchema, restoreProfile, submissionSchema, type Event, type Phase, type State } from "./model.js";
 
 export type RecordEvent = Event & { id: string };
 type Row = Record<string, string | number | null>;
 const json = JSON.stringify;
 const rulesVersion = 2;
+
+function restoreState(raw: string): State {
+  const state = JSON.parse(raw) as State;
+  for (const player of Object.values(state.players)) player.profile = restoreProfile(player.profile);
+  return state;
+}
 
 export class Store {
   readonly db: DatabaseSync;
@@ -73,7 +79,7 @@ export class Store {
   state(run: string): State {
     const row = this.runRow(run);
     ensure(row.rules_version === rulesVersion, "This run uses an incompatible rules version. Start a new run for daily ballot actions.");
-    return JSON.parse(String(row.state)) as State;
+    return restoreState(String(row.state));
   }
 
   events(run: string): RecordEvent[] {
@@ -144,7 +150,7 @@ export class Store {
       ensure(!close || phase === "actions", "Only daily action collection can be closed explicitly");
       ensure(close || !status.outstanding.length, `Missing submissions: ${status.outstanding.join(", ")}`);
       const row = this.runRow(run);
-      const state = JSON.parse(String(row.state)) as State;
+      const state = restoreState(String(row.state));
       this.logInput(run, state, "advance", { day, phase, close });
       if (close) {
         const insert = this.db.prepare("INSERT INTO republic_submissions VALUES (?, ?, ?, ?, NULL, 'missed', 0)");
@@ -193,8 +199,8 @@ export class Store {
     try {
       for (const input of inputs) {
         if (input.kind === "init") {
-          const data = JSON.parse(String(input.value)) as { seed: number; profiles: unknown };
-          replay.init(run, data.seed, data.profiles, String(original.recipe_key));
+          const data = JSON.parse(String(input.value)) as { seed: number; profiles: unknown[] };
+          replay.init(run, data.seed, data.profiles.map(restoreProfile), String(original.recipe_key));
         } else if (input.kind === "advance") {
           const data = JSON.parse(String(input.value)) as { day: number; phase: Phase; close: boolean };
           const status = replay.status(run);
@@ -205,12 +211,12 @@ export class Store {
           replay.advance(run, data.close);
         } else if (input.kind === "replace") {
           const data = JSON.parse(String(input.value)) as { eliminated: string; profile: unknown };
-          replay.replace(run, data.eliminated, data.profile);
+          replay.replace(run, data.eliminated, restoreProfile(data.profile));
         }
       }
       const withoutIds = (events: RecordEvent[]) => events.map(({ id, ...event }) => event);
       const eventCount = replay.events(run).length;
-      ensure(json(replay.state(run)) === String(original.state) &&
+      ensure(json(replay.state(run)) === json(restoreState(String(original.state))) &&
         json(withoutIds(replay.events(run))) === json(withoutIds(this.events(run))), "Replay did not match stored state and events");
       return { run, matched: true, eventCount };
     } finally {

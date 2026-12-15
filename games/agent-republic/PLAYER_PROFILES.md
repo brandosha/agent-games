@@ -56,7 +56,7 @@ The [implementation guide](IMPLEMENTATION.md#agent-tools-and-visibility) defines
 
 ## Dossier and private profile
 
-Put the shared objective first in the dossier, followed by the private profile. Then show the player's current state, inbox, yesterday's journal and action report, and available actions. The [implementation guide](IMPLEMENTATION.md#dossier-and-submission-format) defines the response format. Phrase the profile traits as motives the player can weigh when circumstances change.
+Put the shared objective first in the dossier, followed by the private profile as a single text description. Then show the player's current state, inbox, yesterday's journal and action report, and available actions. The [implementation guide](IMPLEMENTATION.md#dossier-and-submission-format) defines the response format. Weave the following traits into the description as motives the player can weigh when circumstances change.
 
 | Trait | What to write |
 | --- | --- |

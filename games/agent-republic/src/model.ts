@@ -4,12 +4,29 @@ export const offices = ["president", "vp", "judge"] as const;
 export type Office = typeof offices[number];
 export const phases = ["actions", "resolve", "replacement"] as const;
 export type Phase = typeof phases[number];
-export const profileSchema = z.strictObject({
+const profileIdentity = z.strictObject({
   id: z.string().regex(/^[\w-]{1,60}$/).refine(id => !["treasury", "__proto__", "constructor", "prototype"].includes(id)),
-  name: z.string().min(1), principle: z.string().min(1), ambition: z.string().min(1),
-  reluctance: z.string().min(1), allies: z.string().min(1), pastime: z.string().min(1),
+  name: z.string().min(1),
 });
+export const profileSchema = profileIdentity.extend({ profile: z.string().min(1) });
 export type Profile = z.infer<typeof profileSchema>;
+
+const legacyProfileSchema = profileIdentity.extend({
+  principle: z.string().min(1), ambition: z.string().min(1),
+  reluctance: z.string().min(1), allies: z.string().min(1), pastime: z.string().min(1),
+}).transform(({ id, name, principle, ambition, reluctance, allies, pastime }) => ({
+  id, name, profile: [
+    `Public principle. ${principle}`,
+    `Private ambition. ${ambition}`,
+    `Reluctance. ${reluctance}`,
+    `Need for allies. ${allies}`,
+    `Pastime. ${pastime}`,
+  ].join("\n"),
+}));
+const savedProfileSchema = z.union([profileSchema, legacyProfileSchema]);
+export function restoreProfile(value: unknown): Profile {
+  return savedProfileSchema.parse(value);
+}
 export type Player = {
   profile: Profile; age: number; cash: number; inventory: Record<string, number>;
   contacts: string[]; status: number; active: boolean; journal: string; illSince?: number;

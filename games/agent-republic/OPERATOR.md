@@ -16,7 +16,7 @@ export AGENT_REPUBLIC_DB="$run_dir/run.sqlite"
 npm run --silent agent-republic -- --help
 ```
 
-Give `init` a JSON array of exactly ten profiles. The following generates a starter roster. Edit the traits to give the players different ambitions before initializing a playtest.
+Give `init` a JSON array of exactly ten players. Each entry has three string fields: `id`, `name`, and `profile`. Write the private profile as a single description. The following generates a starter roster. Edit the descriptions to give the players different ambitions before initializing a playtest.
 
 ```sh
 node - > "$run_dir/founders.json" <<'NODE'
@@ -24,11 +24,7 @@ const names = ['Mara', 'Ivo', 'Nell', 'Ada', 'Ren', 'Eli', 'Sol', 'Uma', 'Tao', 
 const founders = names.map(name => ({
   id: name.toLowerCase(),
   name,
-  principle: 'Keep essential businesses open.',
-  ambition: 'Build a reputation as a reliable supplier.',
-  reluctance: 'Avoid promises that depend on untested suppliers.',
-  allies: 'Find trading partners who keep their word.',
-  pastime: 'Collect unusual inventions.'
+  profile: 'You want to keep essential businesses open and become known as a reliable supplier. You look for trading partners who keep their word and hesitate to make promises that depend on untested suppliers. You collect unusual inventions for fun.'
 }));
 console.log(JSON.stringify(founders, null, 2));
 NODE

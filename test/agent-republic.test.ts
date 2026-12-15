@@ -12,11 +12,40 @@ import { Store } from "../games/agent-republic/src/store.js";
 import type { State } from "../games/agent-republic/src/model.js";
 
 const profiles = Array.from({ length: 10 }, (_, n) => ({
-  id: `p${n}`, name: `Player ${n}`, principle: "Jobs", ambition: "Build", reluctance: "Waste",
-  allies: "Suppliers", pastime: "Chess",
+  id: `p${n}`, name: `Player ${n}`, profile: "You want to create jobs, avoid waste, find suppliers, and play chess.",
 }));
 const run = "valley";
 const submission = (actions: unknown[] = [], journal = "") => JSON.stringify({ actions, journal });
+
+test("saved multi-field profiles resume and replay as one private description", () => {
+  const db = new Store(":memory:");
+  try {
+    const legacy = profiles.map(({ id, name }) => ({
+      id, name, principle: "Jobs", ambition: "Build", reluctance: "Avoid waste", allies: "Suppliers", pastime: "Chess",
+    }));
+    assert.throws(() => db.init(run, 42, legacy));
+    db.init(run, 42, profiles);
+    const state = db.state(run);
+    const players = Object.fromEntries(legacy.map(profile => [profile.id, { ...state.players[profile.id], profile }]));
+    db.db.prepare("UPDATE republic_runs SET state = ? WHERE id = ?").run(JSON.stringify({ ...state, players }), run);
+    db.db.prepare("UPDATE republic_operator_inputs SET value = ? WHERE run = ? AND kind = 'init'")
+      .run(JSON.stringify({ seed: 42, profiles: legacy }), run);
+
+    const before = createSnapshot(db, run, "p0");
+    assert.equal(before.dossier.profile,
+      "Public principle. Jobs\nPrivate ambition. Build\nReluctance. Avoid waste\nNeed for allies. Suppliers\nPastime. Chess");
+    assert.ok(before.dossier.state.players.every(player => !("profile" in player)));
+    assert.equal(db.verifyReplay(run).matched, true);
+    db.submit(run, 1, "actions", "p0", submission());
+    db.advance(run, true);
+    const saved = db.db.prepare("SELECT state FROM republic_runs WHERE id = ?").get(run);
+    assert.deepEqual(JSON.parse(String(saved?.state)).players.p0.profile,
+      { id: "p0", name: "Player 0", profile: before.dossier.profile });
+    assert.equal(db.verifyReplay(run).matched, true);
+  } finally {
+    db.close();
+  }
+});
 
 test("collect prints Codex reasoning summaries and tool audits for successful and failed turns", () => {
   const dir = mkdtempSync(join(tmpdir(), "republic-collector-"));
@@ -33,6 +62,7 @@ assert.equal(args[args.indexOf('--model') + 1], 'gpt-6-luna');
 const player = env('AGENT_REPUBLIC_PLAYER');
 const snapshot = JSON.parse(fs.readFileSync(env('AGENT_REPUBLIC_SNAPSHOT'), 'utf8'));
 assert.equal(snapshot.player, player);
+assert.equal(typeof snapshot.dossier.profile, 'string');
 assert.equal(Object.hasOwn(snapshot, 'recipeKey'), false);
 assert.equal(process.env.AGENT_REPUBLIC_DB, undefined);
 process.stdin.resume();
@@ -313,6 +343,7 @@ test("one daily batch carries the first ballot and actions, and bankruptcy still
     assert.equal(db.status(run).day, 12);
     assert.equal(db.state(run).treasury, 10000);
     assert.equal(db.state(run).players.p3?.active, false);
+    assert.equal(db.state(run).players.replacement?.profile.profile, profiles[3]?.profile);
     assert.ok(db.status(run).outstanding.includes("replacement"));
     assert.equal(db.verifyReplay(run).matched, true);
   } finally {

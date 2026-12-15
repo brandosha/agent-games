@@ -103,7 +103,7 @@ export function createSnapshot(store: Store, run: string, player: string) {
     dossier: {
       identity: { id: player, name: owner.profile.name, office: officeOf(state, player) ?? null },
       run, day: state.day, phase: state.phase, objective: quotedSection(guide, "## Shared objective"),
-      profile: owner.profile,
+      profile: owner.profile.profile,
       journalPrompt: quotedSection(guide, "### Daily journal prompt"),
       previousJournal: owner.journal,
       state: { cashDollars: owner.cash / 100, status: owner.status, population: state.population,

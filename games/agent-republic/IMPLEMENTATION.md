@@ -6,7 +6,7 @@ The [operator guide](OPERATOR.md) walks through CLI setup, collection, manual su
 
 ## Run locally
 
-Build from the repository root using Node.js 24 or later. Supply `founders.json` as an array of ten profiles. Each profile has string fields `id`, `name`, `principle`, `ambition`, `reluctance`, `allies`, and `pastime`.
+Build from the repository root using Node.js 24 or later. Supply `founders.json` as an array of ten entries with `id`, `name`, and a private `profile` description. All three fields are strings.
 
 ```sh
 npm ci
@@ -116,9 +116,11 @@ agent-republic init --run valley-01 --seed 42 --file founders.json
 agent-republic replace --run valley-01 --eliminated mara --file newcomer.json
 ```
 
-- `init` takes a JSON array of exactly ten founder profiles. Each profile supplies a player ID, a public display name, and the private traits described in the [profile guide](PLAYER_PROFILES.md#dossier-and-private-profile). Assign the profiles in array order to founding nodes A through J. The engine draws their ages, sets their starting assets and the day 1 economic state, and initializes the founding graph. Validate the full roster before writing the initial checkpoint. An existing simulation keeps its saved state.
+- `init` takes a JSON array of exactly ten founder profiles. Each entry supplies a player ID, a public display name, and one private description informed by the [profile guide](PLAYER_PROFILES.md#dossier-and-private-profile). Assign the profiles in array order to founding nodes A through J. The engine draws their ages, sets their starting assets and the day 1 economic state, and initializes the founding graph. Validate the full roster before writing the initial checkpoint. An existing simulation keeps its saved state.
 - `replace` takes one profile in the same format. The `--eliminated` player ID must match the pending replacement, and the new player ID must be unused in that simulation. The engine draws the newcomer's age and calculates their starting cash, adds them to the graph, then clears the pending replacement. Commit those changes together so a retry or restart cannot insert the newcomer or grant their cash twice.
 - Both commands accept `--file -` for standard input. A pending replacement blocks advancing to the next day, including across an engine restart. An advance attempt returns a blocking error naming the eliminated player and leaves the saved day and phase unchanged. Open the next day's elections and submission slots only after the replacement is committed and the current day finishes.
+
+When resuming or replaying a run that stored profiles as separate traits, combine those saved fields into one description. Keep original operator inputs in the history. Newly submitted founder and replacement profiles use the three-field format.
 
 ## Acceptance scenarios
 
