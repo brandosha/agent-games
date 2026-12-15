@@ -108,7 +108,7 @@ A factory produces one kind of good already registered through manual production
 1. Compute the day's budget as `B = P × $1 + Total Labor Spent`.
 2. Sell from each seller's remaining inventory after queued transfers, up to the committed quantity. Unfilled transfer or sale quantities due to a production shortfall carry no penalty. Each unit sold contributes its good's squared order as weight. A sale of quantity `q` of order `o` contributes `q × o²`. Sum those weights for each player and across all players.
 3. For a market with positive total weight, compute the clearing rate as `B / total weight`. Calculate each gross payout from the unrounded clearing rate and round it down to whole cents. Any residual cents in the budget are discarded and never credited. Calculate the current sales tax on the rounded gross payout, round the tax to the nearest cent, credit it to the Treasury, and credit the remainder to the seller. Consume the units sold. If nothing sells, make no payouts or tax credits and discard the entire budget for distribution.
-4. Publish the total budget, the clearing rate when there are sales, and each sale's player, good name or ID, order, and quantity. Keep the underlying input recipe private.
+4. For each order with sales, publish only the total units sold and their average gross price per unit, rounded to cents. Calculate that price from gross seller payouts before sales tax. The public report groups all goods of the same order and contains no seller names, good names or IDs, individual sales, market budget, or clearing rate. Each seller sees their own payout privately.
 
 ### 6. Population, aging, and contacts
 
@@ -209,7 +209,7 @@ The lawsuit filing fee is `max(3, P / 20)` dollars, where `P` is the citizen pop
 - A player sends a DM on day 8. Its recipient can read it before submitting day 9 actions and can use a day 9 DM to reply.
 - A player sends a 508-character DM and submits an invalid factory bid on day 8. The DM is delivered on day 9 with its first 495 characters followed by `[...]`. The sender's day 9 prompt and dossier show the truncation warning and why the factory bid was rejected.
 - In their day 8 journal, a player describes feeling betrayed and plans to find a different supplier. On day 9, their fresh agent instance sees that entry beside their action report. Other players and any eventual replacement never receive the entry.
-- If two sellers provide one order-1 unit and one order-2 unit respectively, their gross payouts are one-fifth and four-fifths of the budget. The published sales rows reveal neither recipe.
+- If two sellers provide one order-1 unit and one order-2 unit respectively against a $100 budget, the public report shows one order-1 unit at $20 and one order-2 unit at $80. Each seller sees their own gross payout privately.
 - A Treasury transfer on day 6 is included in the VP's private audit on day 7. The public outflow entry omits individual recipients and transfer amounts.
 - A player transfers $20 to the Treasury in phase 1. That cash is available for a queued house build in phase 2.
 - A fine announced on day 6 takes effect on day 11 before the auction. If the sitting Judge cancels it on day 10, the fine is never collected.

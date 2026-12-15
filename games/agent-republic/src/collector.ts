@@ -7,7 +7,7 @@ import { bootstrapPrompt, createSnapshot } from "./dossier.js";
 import { ensure } from "./economy.js";
 import type { Store } from "./store.js";
 
-export const firstTestModel = "luna";
+export const firstTestModel = "gpt-6-luna";
 const gameTools = new Set(["get_dossier", "list_history", "get_record", "get_action_help"]);
 
 function summarizeTool(item: ThreadItem) {

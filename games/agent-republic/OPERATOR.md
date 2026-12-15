@@ -48,11 +48,11 @@ npm run --silent agent-republic -- status --run valley-01
 ### Collect with Codex
 
 ```sh
-npm run --silent agent-republic -- collect --run valley-01 --player mara --model luna
+npm run --silent agent-republic -- collect --run valley-01 --player mara --model gpt-6-luna
 npm run --silent agent-republic -- collect --run valley-01 > "$run_dir/collection-day-1.json"
 ```
 
-`luna` is the default when `--model` is omitted. Omit `--player` to collect from outstanding players in the current phase. A live turn requires working Codex authentication, network access, and access to the chosen model. A collector failure leaves that player's slot outstanding. Check `status` and either retry collection or submit JSON manually. The collector may stop a batch early when the first player fails.
+`gpt-6-luna` is the default when `--model` is omitted. Omit `--player` to collect concurrently from all outstanding players in the current phase. A live turn requires working Codex authentication, network access, and access to the chosen model. A collector failure leaves that player's slot outstanding without stopping the other players. Check `status` and either retry collection or submit JSON manually.
 
 The output is one JSON object with the run, day, phase, model, and a receipt for each attempted player. A successful receipt includes the submission ID and `valid`. When Codex emits audit events, the receipt includes its reasoning summaries, tool calls and arguments, errors, thread ID, and usage. `expected: false` flags activity outside the configured Agent Republic MCP tools. Save stdout to keep the audit. Treat audit files as private operator data.
 

@@ -29,7 +29,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 const env = (key) => JSON.parse(args.find(arg => arg.startsWith('mcp_servers.agent_republic.env.' + key + '=')).split('=').slice(1).join('='));
-assert.equal(args[args.indexOf('--model') + 1], 'luna');
+assert.equal(args[args.indexOf('--model') + 1], 'gpt-6-luna');
 const player = env('AGENT_REPUBLIC_PLAYER');
 const snapshot = JSON.parse(fs.readFileSync(env('AGENT_REPUBLIC_SNAPSHOT'), 'utf8'));
 assert.equal(snapshot.player, player);
@@ -52,6 +52,8 @@ process.stdin.on('end', () => {
   write({type:'item.completed',item:{id:'answer',type:'agent_message',text:JSON.stringify({actions:[],journal:'Plan for tomorrow'})}});
   write({type:'turn.completed',usage:{input_tokens:1,output_tokens:1,cached_input_tokens:0}});
 });
+
+
 `, { mode: 0o700 });
     db.init(run, 42, profiles);
     const cli = fileURLToPath(new URL("../games/agent-republic/src/cli.js", import.meta.url));
@@ -79,9 +81,125 @@ process.stdin.on('end', () => {
     assert.equal(failure.audit.reasoningSummaries.length, 1);
     const records = db.inspectSubmissions(run, 1, "actions");
     assert.equal(records.length, 1);
-    assert.equal(records[0]?.source, "codex:luna");
+    assert.equal(records[0]?.source, "codex:gpt-6-luna");
     assert.equal(records[0]?.raw, submission([], "Plan for tomorrow"));
   } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("batch collection starts every player concurrently and records independent failures", () => {
+  const dir = mkdtempSync(join(tmpdir(), "republic-parallel-"));
+  const executable = join(dir, "mock-codex");
+  const path = join(dir, "run.sqlite");
+  const db = new Store(path);
+  try {
+    writeFileSync(executable, `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const dir = ${JSON.stringify(dir)};
+const args = process.argv.slice(2);
+const player = JSON.parse(args.find(arg => arg.startsWith('mcp_servers.agent_republic.env.AGENT_REPUBLIC_PLAYER=')).split('=').slice(1).join('='));
+process.stdin.resume();
+process.stdin.on('end', () => {
+  fs.writeFileSync(path.join(dir, 'started-' + player), '');
+  const deadline = Date.now() + 10000;
+  const timer = setInterval(() => {
+    if (fs.readdirSync(dir).filter(name => name.startsWith('started-')).length < 10) {
+      if (Date.now() > deadline) { clearInterval(timer); process.exit(2); }
+      return;
+    }
+    clearInterval(timer);
+    const write = value => console.log(JSON.stringify(value));
+    write({type:'thread.started',thread_id:player});
+    if (player === 'p0') { write({type:'turn.failed',error:{message:'Fixture failure'}}); return; }
+    write({type:'item.completed',item:{id:'dossier',type:'mcp_tool_call',server:'agent_republic',tool:'get_dossier',status:'completed',arguments:{}}});
+    write({type:'item.completed',item:{id:'answer',type:'agent_message',text:JSON.stringify({actions:[],journal:'Ready'})}});
+    write({type:'turn.completed',usage:{input_tokens:1,output_tokens:1,cached_input_tokens:0}});
+  }, 20);
+});
+`, { mode: 0o700 });
+    db.init(run, 42, profiles);
+    const outstanding = db.status(run).outstanding;
+    const cli = fileURLToPath(new URL("../games/agent-republic/src/cli.js", import.meta.url));
+    const result = spawnSync(process.execPath, [cli, "collect", "--db", path, "--run", run], {
+      encoding: "utf8", env: { ...process.env, AGENT_REPUBLIC_CODEX_BIN: executable }, timeout: 15000,
+    });
+    assert.equal(result.status, 1, result.stderr || result.stdout);
+    const { receipts } = JSON.parse(result.stdout);
+    assert.deepEqual(receipts.map((receipt: { player: string }) => receipt.player), outstanding);
+    assert.equal(receipts.find((receipt: { player: string }) => receipt.player === "p0").error, "Fixture failure");
+    assert.equal(receipts.filter((receipt: { valid?: boolean }) => receipt.valid).length, 9);
+    assert.deepEqual(db.status(run).outstanding, ["p0"]);
+    assert.equal(db.inspectSubmissions(run, 1, "actions").length, 9);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("player dossier and MCP history show monetary records in dollars", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "republic-money-"));
+  const db = new Store(":memory:");
+  let client: Client | undefined;
+  try {
+    db.init(run, 42, profiles);
+    const insert = db.db.prepare("INSERT INTO republic_events(run, value) VALUES (?, ?)");
+    const add = (kind: string, data: object) => insert.run(run, JSON.stringify({ kind, day: 0, audience: ["p0"], data }));
+    add("labor_fill", { wage: 20, quantity: 2 });
+    add("market_payout", { gross: 1268, tax: 25 });
+    add("market", { budget: 6343, labor: 40, rate: 6.343, hired: 2, sales: [
+      { player: "p0", good: "wood", name: "Wood", order: 1, quantity: 2 },
+      { player: "p0", good: "panel", name: "Panel", order: 2, quantity: 1 },
+      { player: "p1", good: "brick", name: "Brick", order: 2, quantity: 1 },
+    ] });
+    add("transfer", { from: "p0", to: "p1", amount: 150 });
+    add("treasury_summary", { outflow: 250, houses: 1 });
+    add("treasury_transfer", { amount: 375 });
+    add("payment_order", { amount: 450 });
+    add("payment_enforced", { amount: 300 });
+    add("treasury_audit", { transfers: [{ amount: 225, day: 1 }] });
+    add("subpoena_result", { result: [{ amount: 625 }, { good: "wood", quantity: 2 }] });
+    add("action_accepted", { action: { type: "transfer", amount: 1.5 } });
+    add("tax_rate", { rate: 0.1 });
+    const snapshot = createSnapshot(db, run, "p0");
+    const record = (kind: string) => snapshot.records.find(item => item.kind === kind)!.data;
+    assert.equal(record("labor_fill").wage, 0.2);
+    assert.deepEqual(record("market_payout"), { gross: 12.68, tax: 0.25 });
+    const publicMarket = { orders: [{ order: 1, quantity: 2, unitPrice: 6.34 }, { order: 2, quantity: 2, unitPrice: 25.37 }] };
+    assert.deepEqual(record("market"), publicMarket);
+    assert.equal(record("transfer").amount, 1.5);
+    assert.equal(record("treasury_summary").outflow, 2.5);
+    assert.equal(record("treasury_transfer").amount, 3.75);
+    assert.equal(record("payment_order").amount, 4.5);
+    assert.equal(record("payment_enforced").amount, 3);
+    assert.deepEqual(record("treasury_audit").transfers, [{ amount: 2.25, day: 1 }]);
+    assert.deepEqual(record("subpoena_result").result, [{ amount: 6.25 }, { good: "wood", quantity: 2 }]);
+    assert.deepEqual(record("action_accepted").action, { type: "transfer", amount: 1.5 });
+    assert.equal(record("tax_rate").rate, 0.1);
+    assert.equal(snapshot.dossier.actionReport.find(item => item.kind === "labor_fill")?.data.wage, 0.2);
+    assert.equal(db.events(run).find(item => item.kind === "labor_fill")?.data.wage, 20);
+    const file = join(dir, "snapshot.json");
+    writeFileSync(file, JSON.stringify(snapshot));
+    client = new Client({ name: "money-test", version: "1" });
+    await client.connect(new StdioClientTransport({
+      command: process.execPath, args: [fileURLToPath(new URL("../games/agent-republic/src/mcp.js", import.meta.url))],
+      env: { AGENT_REPUBLIC_PLAYER: "p0", AGENT_REPUBLIC_SNAPSHOT: file },
+    }));
+    const read = async (name: string, args: Record<string, unknown>) => {
+      const result = await client!.callTool({ name, arguments: args });
+      return JSON.parse((result.content as { text: string }[])[0]!.text);
+    };
+    assert.equal((await read("get_dossier", {})).actionReport.find((x: { kind: string }) => x.kind === "labor_fill").data.wage, 0.2);
+    const wageId = snapshot.records.find(item => item.kind === "labor_fill")!.id;
+    assert.equal((await read("get_record", { id: wageId })).data.wage, 0.2);
+    const marketId = snapshot.records.find(item => item.kind === "market")!.id;
+    assert.deepEqual((await read("get_record", { id: marketId })).data, publicMarket);
+    assert.deepEqual((await read("list_history", { filters: { kind: "market" } })).records[0].data, publicMarket);
+    assert.equal((await read("list_history", { filters: { kind: "treasury_audit" } })).records[0].data.transfers[0].amount, 2.25);
+  } finally {
+    await client?.close();
     db.close();
     rmSync(dir, { recursive: true, force: true });
   }
@@ -150,6 +268,11 @@ test("one daily batch carries the first ballot and actions, and bankruptcy still
     db.advance(run, true);
     assert.equal(db.state(run).players.p0?.cash, 19700);
     assert.equal(db.events(run).find(event => event.day === 3 && event.kind === "market")?.data.hired, 2);
+    const observer = createSnapshot(db, run, "p1");
+    assert.deepEqual(observer.records.find(event => event.kind === "market" && event.day === 3)?.data,
+      { orders: [{ order: 1, quantity: 2, unitPrice: 50.2 }] });
+    assert.deepEqual(observer.records.find(event => event.kind === "market" && event.day === 1)?.data, { orders: [] });
+    assert.ok(!observer.records.some(event => event.kind === "market_payout"));
     db.advance(run, true);
     assert.deepEqual(db.status(run).electionOffices, ["president", "vp", "judge"]);
     assert.equal(db.status(run).phase, "actions");

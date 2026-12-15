@@ -25,7 +25,7 @@ The profiles below describe opportunities under the [game rules](SPEC.md). The R
 
 ## Evidence and timing
 
-- **Public evidence.** The market ledger names sellers and reports goods and quantities sold. Treasury outflow totals, election vote totals, contact edges, signed bills, court declarations, and displayed goods give players a shared record to argue over.
+- **Public evidence.** The market report shows units sold and the average gross price per unit by order. Treasury outflow totals, election vote totals, contact edges, signed bills, court declarations, and displayed goods give players a shared record to argue over.
 - **Private evidence.** The VP receives the itemized Treasury transfer audit. The Judge can subpoena a player's transfers on a specific day or investigate a specific factory. Private findings go to the official entitled to receive them. A profile can choose whether to publicize a finding and how much to disclose.
 - **Promises.** Players can agree to cash-for-goods exchanges, loans, votes, or favors. Each side acts independently. DMs arrive the following day, so a decision to trust someone may have to precede confirmation that they acted.
 - **Counterplay.** The same maneuver should give other players something to do. A buyer can diversify suppliers, a coalition can withdraw support, an official can challenge a public account, and the Republic can respond through legislation, court action, or impeachment.

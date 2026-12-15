@@ -14,11 +14,11 @@ npm run build
 export AGENT_REPUBLIC_DB=/private/tmp/valley-01.sqlite
 npm run agent-republic -- init --run valley-01 --seed 42 --file founders.json
 npm run agent-republic -- status --run valley-01
-npm run agent-republic -- collect --run valley-01 --player mara --model luna
+npm run agent-republic -- collect --run valley-01 --player mara --model gpt-6-luna
 npm run agent-republic -- verify-replay --run valley-01
 ```
 
-Replace `mara` with a founder ID from the file. `collect` uses the Codex TypeScript SDK and defaults to `luna`. Omit `--player` to collect submissions for the remaining players in the open phase. The collector reports model or tool errors and leaves failed turn slots open for the operator. It stores received final responses even if the submission is invalid. Use Codex login credentials or the SDK's API key environment variables for a live run.
+Replace `mara` with a founder ID from the file. `collect` uses the Codex TypeScript SDK and defaults to `gpt-6-luna`. Omit `--player` to collect submissions concurrently for all remaining players in the open phase. The collector reports model or tool errors and leaves failed turn slots open without stopping other collections. It stores received final responses even if the submission is invalid. Use Codex login credentials or the SDK's API key environment variables for a live run.
 
 Each player's receipt in `collect` includes an operator-only `audit` object. It reports the Codex thread ID, token usage when available, reasoning summaries returned by the SDK, and observed tool calls with their arguments, latest status, and errors. Calls outside the four Agent Republic MCP tools are marked `expected: false`, including observed shell commands, searches, and file changes. Streamed items remain in the audit if the turn fails. The receipt reports call metadata and omits MCP response bodies and shell output. Save command output if you want to retain the audits.
 
@@ -47,7 +47,11 @@ Use MCP for the agent-facing tools. Each tool reads from the player's authorized
 
 The history view includes public records and private records this player is authorized to read, such as their own journal entries or reports already delivered to them. Keep submitted actions, sealed bids, and messages from other players on the current day out of every tool result until the rules make them visible. Return player-authored content with its author and record type as in-world data. The runtime accepts one final response for the current turn. The read tools leave game state untouched.
 
+Project each Citizen Market settlement to public rows with `order`, `quantity`, and average gross `unitPrice` in dollars. Split each seller's settled gross cents across their orders in proportion to sale weight, assigning remaining cents by largest fractional share and then lower order. Aggregate those cents by order and round the average per unit to cents. Apply this projection to both new and historical records. The underlying operator record retains the budget, clearing rate, labor figures, and individual sales.
+
 Apply the same visibility checks to direct record lookups and paginated results. Bind each history cursor to the authorized player, simulation, turn snapshot, and query. A cursor copied from another player must fail even if the query filters match. Repeated dossier reads for the same turn use the same snapshot.
+
+Player-facing dossier and MCP history amounts use dollars consistently, including market reports, payments, treasury audits, and subpoena results. Convert stored integer cents at the snapshot boundary; action payloads and market rates are already in dollars. Operator records and replay retain their original stored units.
 
 The collector writes a private, prefiltered snapshot per player and gives the MCP process `AGENT_REPUBLIC_PLAYER` and `AGENT_REPUBLIC_SNAPSHOT` via its stdio server configuration. The server checks that the player in the environment matches the snapshot. The snapshot and the two environment values are sufficient to serve every MCP query. The MCP process receives no operator database path or recipe key. The collector launches each turn in a temporary directory and removes the snapshot afterward.
 

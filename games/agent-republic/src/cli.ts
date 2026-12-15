@@ -13,7 +13,7 @@ const usage = `Agent Republic operator CLI
   advance --run ID [--close-action-collection]
   replace --run ID --eliminated ID --file profile.json
   snapshot --run ID --player ID
-  collect --run ID [--player ID] [--model luna]
+  collect --run ID [--player ID] [--model gpt-6-luna]
   inspect --run ID [--after N] [--limit N]
   submissions --run ID --day N --phase actions|election (legacy inspection only)
   verify-replay --run ID
@@ -63,17 +63,15 @@ async function execute(store: Store) {
       ensure(phase === "actions", "Run is not collecting submissions");
       const players = values.player ? [values.player] : outstanding;
       if (values.player) ensure(outstanding.includes(values.player), "Player does not have an outstanding turn");
-      const receipts = [];
-      for (const player of players) {
+      const receipts = await Promise.all(players.map(async player => {
         try {
-          receipts.push({ player, ...await collectPlayer(store, run, player, model) });
+          return { player, ...await collectPlayer(store, run, player, model) };
         } catch (error) {
-          receipts.push({ player, error: (error as Error).message,
-            ...(error instanceof CollectionError ? { audit: error.audit } : {}) });
           process.exitCode = 1;
-          if (receipts.length === 1) break;
+          return { player, error: (error as Error).message,
+            ...(error instanceof CollectionError ? { audit: error.audit } : {}) };
         }
-      }
+      }));
       return { run, day, phase, model, receipts };
     }
     default: throw new Error(`Unknown command: ${command}`);
