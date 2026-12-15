@@ -72,6 +72,8 @@ FUNCTION canDM(graph, government, sender, recipient):
 
 DMs are free. Each sender may send one DM to each eligible recipient per day. DMs arrive at the start of the next day. Two sitting officeholders may DM each other through this rule even if they have no contact edge. Cash and goods transfers between players require a contact edge. Holding office grants no additional player transfer permissions.
 
+DMs and public broadcasts follow the [message length and truncation rules](SPEC.md#message-lengths).
+
 ## Public broadcasts and introductions
 
 `circulation` is the sum of living players' cash immediately before the action, excluding the Treasury. Each player may broadcast once per day to all players. The fee is burned.

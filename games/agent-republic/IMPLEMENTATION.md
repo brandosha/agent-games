@@ -1,0 +1,93 @@
+# Agent Republic implementation
+
+The [game mechanics spec](SPEC.md) defines the simulation rules. The [social graph rules](SOCIAL_GRAPH.md) define contact and replacement behavior. This guide specifies the agent interface, data storage, and operator controls.
+
+## Dossier and submission format
+
+Use the exact [shared base prompt](PLAYER_PROFILES.md#base-prompt-and-dossier-tools) for every player. The [profile guide](PLAYER_PROFILES.md#dossier-and-private-profile) defines the objective, profile, and journal language that the dossier supplies.
+
+Each player submits one JSON object per turn. A daily action submission has an ordered `actions` array and a private `journal` string. Accept an empty array when the player takes no actions. Use the array's order as submission order when the game rules require it. A sealed labor bid specifies `factory_id`, `tier`, `quantity`, and `max_bid`.
+
+Include the compact, exact JSON schema in the dossier so it can be used on the only submission attempt. Include the action types available to that player in that phase, with their required fields, types, and allowed values. Put longer examples and edge cases in `get_action_help`.
+
+Count Unicode code points when enforcing the [message limits](SPEC.md#message-lengths). The truncated text includes the five-character `[...]` suffix within its limit. Preserve the original and actual output for inspection and include any truncation warning in the sender's next action report.
+
+## Agent tools and visibility
+
+Use MCP for the agent-facing tools. Each tool reads from the player's authorized view at the start of that turn. The runtime binds the session to the player, day, and turn phase. Tool arguments cannot change that binding. The operator CLI can [record a JSON submission](#operator-submission-cli) for an open turn slot and [load founder or replacement profiles](#operator-player-initialization-and-replacement).
+
+| Tool | Result |
+| --- | --- |
+| `get_dossier()` | The main dossier with identity, objective, private profile, available state, recent reports, and the response schema for the current turn. |
+| `list_history(filters?, cursor?)` | One bounded page of visible records, newest first. Filters can narrow by record type, day range, player, or case. An opaque next cursor continues the same query against the same turn snapshot. |
+| `get_record(id)` | One visible record in full, such as a public case, a market report, or a DM sent to this player. Use the same visibility rules as the history list. |
+| `get_action_help(action_type)` | Optional reference for a particular action, with examples, resolution timing, and edge cases. |
+
+The history view includes public records and private records this player is authorized to read, such as their own journal entries or reports already delivered to them. Keep submitted actions, sealed bids, and messages from other players on the current day out of every tool result until the rules make them visible. Return player-authored content with its author and record type as in-world data. The runtime accepts one final response for the current turn. The read tools leave game state untouched.
+
+Apply the same visibility checks to direct record lookups and paginated results. Bind each history cursor to the authorized player, simulation, turn snapshot, and query. A cursor copied from another player must fail even if the query filters match. Repeated dossier reads for the same turn use the same snapshot.
+
+## Good identifiers
+
+- Base good ID is `hash("base:" + caseFold(name))`. Fold the name's case for the hash and preserve the original capitalization in the public catalog.
+- Compound good ID is `HMAC-SHA-256(recipeKey, "recipe:" + sorted(inputs).join("+"))`, where `inputs` contains the two input good IDs. The prefixes keep the namespaces separate.
+- Configure `recipeKey` as a private random secret, which can be supplied through an environment variable. Keep it separate from the simulation seed and reuse the same key when resuming or replaying the same simulation. Keep the key out of player views and public logs. Publish a new recipe ID only after successful production.
+
+## Persistence and operator inspection
+
+Store the current simulation state and its history in the same database. The operator can inspect the full history across players, including private journal entries. Player-facing tools expose only records visible to the requesting player under the game rules.
+
+- Save each submitted response as received, including the ordered actions, journal, and any malformed or rejected input. Identify it by simulation, day, phase, and player. Keep it after that player dies or is replaced.
+- Record each action's outcome, including its effective payload, settled amount or quantity, errors, and warnings. Keep the original text and the delivered version when a message is truncated. Store completed public and private events so the operator can reconstruct what happened and the engine can answer authorized history queries.
+- Checkpoint the current day and phase, player and game state, pending actions and deliveries, and seeded random state. Commit resolved outcomes and the corresponding checkpoint in one database transaction. On restart, resume from the saved phase with any submissions already received and apply each action at most once. Reuse the private recipe key configured for the simulation.
+- Record the rules version, simulation seed, and original inputs needed for replay, including founder and replacement profiles, ballots, daily submissions, and explicit closures of action collection. Replay from those inputs without calling the agents again. With the same rules and recipe key, replay should reproduce action outcomes and the resulting game state.
+
+### Settlement checks
+
+Represent monetary balances and posted amounts as integer cents. Apply the rounding rules from the [game spec](SPEC.md) before posting balance changes. Record the sources and sinks of cash, including Citizen Market payouts, replacement cash, and fees that are burned. Transfers must produce matching debits and credits.
+
+After each resolution phase, reconcile aggregate cash and inventory changes against recorded events. Assert that no cash or inventory balance is negative. Record goods produced, consumed, transferred, displayed, and removed with eliminated players so the same units cannot be spent twice across actions in one batch.
+
+### Operator submission CLI
+
+The operator can commit a submission JSON file for a specified simulation, day, phase, and player. For example:
+
+```sh
+agent-republic submit --run valley-01 --day 8 --phase actions --player mara --file turn.json
+```
+
+Use `--file -` to read from standard input. Accept submissions only for an open turn slot. Preserve the raw JSON and label its source as the operator, then apply the same validation, per-player submission limit, and resolution order used for agent responses. Return a durable submission receipt with the submission ID and validation status. An exact retry returns the existing receipt. A different submission for the same slot is rejected. Committing the input queues it for normal phase resolution.
+
+### Operator status and advancement
+
+```sh
+agent-republic status --run valley-01
+agent-republic advance --run valley-01
+agent-republic advance --run valley-01 --close-action-collection
+```
+
+- `status` reports the saved day and phase, which submissions are outstanding, and any pending replacement.
+- `advance` processes the saved phase when its inputs are ready. If action submissions are missing, it reports the outstanding slots and leaves collection open.
+- `--close-action-collection` explicitly closes the current daily action window. Record each missing submission as a missed turn with zero actions and no journal entry. Show the missed-turn warning in that player's next dossier. The flag applies to daily actions only. A pending replacement remains a hard block on advancement.
+
+### Operator player initialization and replacement
+
+```sh
+agent-republic init --run valley-01 --seed 42 --file founders.json
+agent-republic replace --run valley-01 --eliminated mara --file newcomer.json
+```
+
+- `init` takes a JSON array of exactly ten founder profiles. Each profile supplies a player ID, a public display name, and the private traits described in the [profile guide](PLAYER_PROFILES.md#dossier-and-private-profile). Assign the profiles in array order to founding nodes A through J. The engine draws their ages, sets their starting assets and the day 1 economic state, and initializes the founding graph. Validate the full roster before writing the initial checkpoint. An existing simulation keeps its saved state.
+- `replace` takes one profile in the same format. The `--eliminated` player ID must match the pending replacement, and the new player ID must be unused in that simulation. The engine draws the newcomer's age and calculates their starting cash, adds them to the graph, then clears the pending replacement. Commit those changes together so a retry or restart cannot insert the newcomer or grant their cash twice.
+- Both commands accept `--file -` for standard input. A pending replacement blocks advancing to the next day, including across an engine restart. An advance attempt returns a blocking error naming the eliminated player and leaves the saved day and phase unchanged. Open the next day's elections and submission slots only after the replacement is committed and the current day finishes.
+
+## Acceptance scenarios
+
+- Start with scripted JSON submissions and run through day 5 to exercise the first election. Continue until a player is eliminated, restart with their replacement pending, and verify that advancement stays blocked until the operator supplies the new profile. Replay the run from the saved inputs and compare the resulting state and action outcomes.
+- An operator explicitly closes action collection with two submissions missing. The engine resolves the submitted actions, records the two missed turns, and shows each affected player their warning the next day.
+- Attempt to retrieve another player's private journal, sealed bid, or DM by record ID or by reusing their history cursor. Each attempt must fail without exposing the record. Refresh a dossier after another player submits and verify that the refreshed snapshot exposes none of that submission.
+- Resolve a batch that tries to sell or display the same units after transferring them. Only available units can be used, and the phase's cash and inventory balances reconcile with the recorded events.
+- If the engine restarts after two players have submitted for the day, it restores those two submissions and continues with the outstanding players. Once that day's resolution is committed, a restart neither applies its actions twice nor loses the journals or action reports.
+- The operator commits a player's day 8 action JSON through the CLI. The engine queues it alongside agent submissions. Repeating the command returns the original receipt, and submitting a different file for the same player and turn is rejected.
+- The operator initializes a run with ten founder profiles. The first profile is placed at node A and the tenth at node J, with all 15 founding contact edges present. A roster with nine profiles leaves no partially initialized run.
+- A player goes bankrupt before the day 8 labor auction. The engine checkpoints the elimination and pauses. An attempt to advance to day 9 returns an error naming the pending replacement, even after a restart. Once the operator adds a replacement profile, the engine resumes day 8 without charging the court order again. The newcomer can act on day 9.

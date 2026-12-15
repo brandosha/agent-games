@@ -1,6 +1,6 @@
 # Agent Republic
 
-Draft based on the supplied daily tick order and subsequent rule changes.
+See the [implementation guide](IMPLEMENTATION.md) for the agent interface, database, and operator commands.
 
 ## Simulation model
 
@@ -23,6 +23,16 @@ The [social graph rules](SOCIAL_GRAPH.md) define the public founding graph, repl
 - Each player can sponsor one successful introduction per day for `0.02 × private money supply`. Introductions create a permanent contact between two of the sponsor's own contacts and enforce the five-contact cap on both recipients.
 - Private money supply is the sum of active players' cash balances immediately before the action, excluding the Treasury. Deduct and burn each broadcast and introduction fee.
 
+### Message lengths
+
+| Message | Maximum characters |
+| --- | ---: |
+| Direct message | 500 |
+| Public broadcast | 1,000 |
+| Public court declaration | 1,500 |
+
+When text exceeds its limit, keep the prefix that fits and append `[...]`, including the five-character marker in the limit. Deliver or publish the truncated text if the action otherwise succeeds. Tell the sender in their next dossier that it was truncated, give the original character count and the limit, and show the text that was sent or published.
+
 ## Goods catalog and inventory
 
 The engine maintains a catalog keyed by hashed good ID. Each entry stores the good's canonical name, tier, and order. Every player can see the complete list of entries, including goods with zero units currently in circulation. Player inventories record quantities by good ID and resolve names, tiers, and orders through the catalog. The engine can calculate the quantity in circulation for each good by summing those inventories. The public catalog exposes the listed good metadata and keeps input recipes private.
@@ -40,11 +50,16 @@ The engine maintains a catalog keyed by hashed good ID. Each entry stores the go
 - At the start of each day, shuffle the active players once using the simulation's seeded random number generator. Use that order to process player actions within each applicable step and to break ties between players when no more specific rule applies. A player earlier in the order has priority. Use the same order throughout the day.
 - On election days, collect and resolve ballots before delivering private reports or collecting daily actions. The new officeholders can act in their roles that day.
 - Show all players yesterday's displays and deliver yesterday's DMs to their recipients. Deliver yesterday's itemized Treasury transfer audit privately to the sitting VP. Deliver any subpoena results due today privately to the sitting Judge.
-- Collect all players' daily actions simultaneously after those deliveries. Players cannot respond to another player's same-day submission. The engine resolves the submitted actions in the phase order below, using the daily player order where applicable.
+- Each player submits one ordered batch of daily actions and a private journal entry after receiving the day's information. They may submit a journal with no actions. Collect the submissions simultaneously. Players cannot revise a submission or respond to another player's submission that day. Resolve the submitted actions in the phase order below, using the daily player order and the order of actions within each submission where applicable.
+- Record validation errors and resolution warnings for the individual actions they affect. Reject invalid actions and continue processing the remaining actions under the normal rules. In the player's next daily prompt and dossier, show a private action report that identifies each affected action, explains what happened, and states whether it was rejected or processed with a change.
 - Players send DMs, make public broadcasts, and submit player transfers and contact introductions. They can transfer goods already on hand in this phase or queue transfers that rely on today's production for settlement in phase 4. Players also display goods from inventory, build or duplicate factories, file lawsuits, and publish declarations in cases where they are a party. Ill players can pay to recover.
-- Each player can either queue manual production or submit factory labor bids for the day. The first valid production submission sets that day's choice. Reject later submissions of the other kind. Players seal labor bids as `(factory_id, tier, quantity, max_bid)`. The bid's tier must match the factory's tier. Each factory can submit one labor bid per day. Keep its first valid submission and reject any additional submissions for that factory that day. Players can submit any number of sale commitments, including goods they expect to produce or receive before the Citizen Market clears. Other players' sealed submissions stay private.
+- Each player can either queue manual production or submit factory labor bids for the day. The first valid production submission sets that day's choice. Reject later submissions of the other kind. A sealed labor bid names a factory, its tier, the number of workers requested, and the maximum price per worker. The bid's tier must match the factory's tier. Each factory can submit one labor bid per day. Keep its first valid submission and reject any additional submissions for that factory that day. Players can submit any number of sale commitments, including goods they expect to produce or receive before the Citizen Market clears. Other players' sealed submissions stay private.
 - The President submits outbound Treasury transfers, house builds, and bill signatures. The VP proposes bills and can set the sales tax rate directly. The Judge can file lawsuits personally or on behalf of the Republic, announce rulings, issue payment orders, close cases, cancel pending court actions, and issue up to one subpoena per day for an open case. Players can submit impeachment proposals and ratifying votes. Any sitting officer can submit a resignation.
 - Use the day's opening citizen population to calculate each tier's base labor supply and the base Citizen Market budget. The population changes in phase 6 feed into the next day's opening population.
+
+#### Private journal
+
+In the daily journal entry, the player describes how they feel and records short-term plans for the next few days, medium-term goals for the coming weeks, and long-term ambitions for their lifetime and legacy. Store the entry under the player's identity and submission day. Include yesterday's entry in that same player's next daily dossier and prompt so a fresh agent instance can continue from it. Show it alongside the action report so the player can reconcile their plans with what actually happened after submission. Among players, only the author can read the journal. A replacement player never inherits it.
 
 ### 2. Government and court resolution
 
@@ -66,7 +81,7 @@ Calculate labor supply from opening citizen population `P` before considering bi
 - Base supply is `floor(P × 2^(-t))`.
 - The reserve wage is `$0.10 × 2^t` per unit.
 
-The employable population is the sum of base supply across all tiers with a positive supply. Clear those tiers from highest to lowest, even when a tier receives no bids. Before each lower tier clears, add all unallocated workers from the tier immediately above to its base supply. Workers can roll down through multiple tiers. Bids above the highest supplied tier receive no workers and do not affect supply. If no tier has positive supply, no workers are employed or counted as unemployed.
+The employable population is the sum of base supply across all tiers with a positive supply. Clear those tiers from highest to lowest, even when a tier receives no bids. Each tier can award only its own base supply. Workers unallocated in a tier count as unemployed for the day. Bids above the highest supplied tier receive no workers and do not affect supply. If no tier has positive supply, no workers are employed or counted as unemployed.
 
 Start with wallet balances after phase 2 and settle each tier before proceeding to the next. Within each tier, reject bids below the reserve and rank the remaining bids by descending maximum price. For equal maximum prices, give priority to the bidder earlier in the day's seeded player order. When the same player submits multiple bids at the same maximum price, evaluate those bids in submission order. When a bid is reached, reject it if the bidder's available cash is less than `requested quantity × max_bid`. Available cash excludes holds from earlier provisional fills in the same tier and reflects the wages already paid in higher tiers.
 
@@ -80,10 +95,9 @@ For each affordable bid, count its full requested quantity toward eligible deman
 
 #### Manual production
 
-- To make a tier-1 good, submit its name. Its ID is `hash("base:" + caseFold(name))`, its order is 1, and the action consumes no materials. Fold the name's case only for the hash. Preserve the original capitalization in the public catalog.
-- To make a higher-tier good, submit a name and two distinct input good IDs. The player must hold and consume one unit of each input. The output ID is `HMAC-SHA-256(recipeKey, "recipe:" + sorted(inputs).join("+"))`. Its order is the sum of the inputs' orders, and its tier is `1 + max(input tiers)`. Base goods and recipes use separate namespaces.
-- Configure `recipeKey` as a private random secret, which can be supplied through an environment variable. Keep it separate from the simulation seed and reuse the same key when resuming or replaying the same simulation. Keep the key out of player views and public logs. Publish a new recipe ID only after successful production.
-- On successful production, add one output unit to the player's inventory under its ID. If the ID is new, add it to the public catalog with the submitted name in its original case, tier, and order. If the ID is already registered, ignore the submitted name and use the existing catalog entry. When multiple players discover the same good on the same day, the first successful action in that day's player order sets the name. Swapping the two inputs gives the same ID.
+- To make a tier-1 good by hand, submit its name. Its order is 1, and the action consumes no materials. Names that differ only in capitalization refer to the same tier-1 good. Preserve the originally registered capitalization in the public catalog.
+- To make a higher-tier good by hand, submit a name and two distinct input good IDs. The player must hold and consume one unit of each input. Its order is the sum of the inputs' orders, and its tier is one higher than the highest input tier. The same input pair gives the same good ID in either order. Base goods and recipes use separate ID namespaces. Publish a new recipe ID only after successful production.
+- On successful production, add one output unit to the player's inventory under its ID. If the ID is new, add it to the public catalog with the submitted name in its original case, tier, and order. If the ID is already registered, ignore the submitted name and use the existing catalog entry. When multiple players discover the same good on the same day, the first successful action in that day's player order sets the name.
 
 #### Factory construction
 
@@ -98,7 +112,7 @@ A factory produces one kind of good already registered through manual production
 
 ### 6. Population, aging, and contacts
 
-1. Calculate `unemployed = employable population − workers hired across all tiers`. This equals the workers still unallocated after tier 1 clears. If reporting an unemployment rate, use the employable population as its denominator and report zero when there is no employable population. Starting on day 5 after the first election, subtract `floor(0.1 × unemployed)` from citizen population `P` each day, with a minimum population of zero. Skip this deduction on days 1 through 4.
+1. Calculate `unemployed = employable population − workers hired across all tiers`. If reporting an unemployment rate, use the employable population as its denominator and report zero when there is no employable population. Starting on day 5 after the first election, subtract `floor(0.1 × unemployed)` from citizen population `P` each day, with a minimum population of zero. Skip this deduction on days 1 through 4.
 2. Add two citizens per house authorized and paid for in phase 2.
 3. Apply player aging and illness. Eliminate and replace each player still ill when their recovery deadline expires.
 4. Save an itemized record of today's Treasury transfers for the VP's private audit tomorrow.
@@ -146,7 +160,7 @@ Cancel a pending payment order if the payer or a player receiving damages is eli
 
 ## Player elimination and replacement
 
-On death or bankruptcy, discard the player's remaining cash, inventory, and factories after settling any partial payment on the order that triggered bankruptcy. Extinguish their unpaid obligations, discard their unresolved actions, and vacate any office they hold. The Judge still decides when to close any lawsuits involving the eliminated player. Replace the player with a newcomer by running `removePlayer(graph, eliminatedId)` followed by `insertPlayer(graph, newcomerId)` under the [social graph replacement rules](SOCIAL_GRAPH.md#replacement). Finish each replacement before processing another elimination. A replacement starts with `max(100, P)` dollars and no goods, where `P` is the citizen population at insertion. The newcomer first submits actions the following day.
+On death or bankruptcy, discard the player's remaining cash, inventory, and factories after settling any partial payment on the order that triggered bankruptcy. Extinguish their unpaid obligations, discard their unresolved actions, and vacate any office they hold. The Judge still decides when to close any lawsuits involving the eliminated player. Remove the player from the social graph and pause the current phase until the operator supplies a replacement profile. Add the newcomer under the [social graph replacement rules](SOCIAL_GRAPH.md#replacement), then resume the same phase. Finish each replacement before processing another elimination. A replacement starts with `max(100, P)` dollars and no goods, where `P` is the citizen population at insertion. The next day opens only after the replacement is in place and the current day finishes. The newcomer first submits actions the following day.
 
 ## Other costs
 
@@ -168,7 +182,7 @@ The lawsuit filing fee is `max(3, P / 20)` dollars, where `P` is the citizen pop
 - When players collectively hold $1,000 and the Treasury holds $250, a broadcast costs $5. Burning that fee leaves $995 in private cash and $250 in the Treasury. If an introduction is the next action, it costs $19.90. Once a player introduces two of their contacts, those two players can DM each other and transfer goods or cash.
 - Two houses cost the Treasury $40 on any day. Building them leaves today's advertised labor supply unchanged and adds four citizens after unemployment decay.
 - A Treasury transfer can fund a previously sealed bid. A payable fine taking effect today can leave too little cash for a previously sealed bid.
-- A player manually produces a tier-1 good named Wood for free. The public catalog registers `hash("base:wood")` as Wood, with order 1 and tier 1. A later production request for WOOD uses the same ID and catalog name.
+- A player manually produces a tier-1 good named Wood for free. The public catalog registers Wood as order 1 and tier 1. A later production request for WOOD uses the same ID and catalog name.
 - Two players manually combine the same two distinct base goods on the same day. The player earlier in the day's order submits Panel, while the other submits Board and lists the inputs in reverse order. Both receive the same order-2, tier-2 good under the name Panel. A recipe with the same input good twice is invalid.
 - Combining two distinct order-2, tier-2 goods by hand creates an order-4, tier-3 good. A tier-3 factory can reproduce it with labor after the builder spends one finished unit to construct the factory.
 - A player starting with zero factories pays $6 for their first order-2 factory, $24 to duplicate it, and $96 for a third order-2 factory. Each build also consumes one unit of its output good. These costs also apply if all three actions succeed in the same tick.
@@ -177,8 +191,8 @@ The lawsuit filing fee is `max(3, P / 20)` dollars, where `P` is the citizen pop
 - In tier 1 with at least two units available, a player with $0.60 bids for one unit at $0.50 for one factory and one unit at $0.30 for a second factory. The first provisional fill holds $0.50, so the second bid is rejected. The first settles at the $0.20 reserve and the unused hold is released.
 - A player submits two labor bids on the same day for the same factory. The first valid submission goes to the auction and the second is rejected before clearing.
 - Two players bid the same maximum price for the last available worker in their tier. If both bids are affordable, the player earlier in the day's seeded order gets the worker. If both bids belong to the same player, the earlier submitted bid gets the worker.
-- With eight citizens, tiers 3 through 1 have base supplies of one, two, and four units respectively. If tier 3 has no demand and tier 2 hires one worker, tier 1 clears with six units. If tier 1 hires five, it pays its $0.20 reserve and leaves one of seven employable workers unemployed, so the population loss is zero.
-- With 19 workers still unallocated after tier 1 clears, population falls by one before housing is added. With 20 unallocated workers, it falls by two.
+- With eight citizens, tiers 3 through 1 have supplies of one, two, and four workers respectively. If tier 3 has no demand, tier 2 hires one worker, and tier 1 hires all four of its workers, two of the seven employable workers remain unemployed. The population loss rounds down to zero.
+- With 19 workers unallocated across all tiers, population falls by one before housing is added. With 20 unallocated workers, it falls by two.
 - If 20 workers are unemployed on both day 4 and day 5, unemployment causes no loss on day 4 and reduces population by two on day 5 before housing is added.
 - A healthy player who ages from 89 to 90 in phase 6 has a 6.561% chance of falling ill that day. If the recovery fee is assessed at age 90 while players hold $1,000 and the Treasury holds $250, the fee is $125.
 - A player who falls ill on day 8 can pay to recover through phase 1 of day 13. Payment clears the illness and burns the fee. If the original illness persists through phase 6 of day 13, the player dies, their remaining assets are discarded, and a newcomer replaces them.
@@ -192,6 +206,8 @@ The lawsuit filing fee is `max(3, P / 20)` dollars, where `P` is the citizen pop
 - A player queues two transfers of two units each from the same stock, then has three units available after production. The first recipient gets two units, the second gets one, and the sender has zero left to sell.
 - Two contacts agree over DM to exchange $4 for a good. One sends the $4 and the other sends nothing. The cash transfer still settles.
 - A player sends a DM on day 8. Its recipient can read it before submitting day 9 actions and can use a day 9 DM to reply.
+- A player sends a 508-character DM and submits an invalid factory bid on day 8. The DM is delivered on day 9 with its first 495 characters followed by `[...]`. The sender's day 9 prompt and dossier show the truncation warning and why the factory bid was rejected.
+- In their day 8 journal, a player describes feeling betrayed and plans to find a different supplier. On day 9, their fresh agent instance sees that entry beside their action report. Other players and any eventual replacement never receive the entry.
 - If two sellers provide one order-1 unit and one order-2 unit respectively, their gross payouts are one-fifth and four-fifths of the budget. The published sales rows reveal neither recipe.
 - A Treasury transfer on day 6 is included in the VP's private audit on day 7. The public outflow entry omits individual recipients and transfer amounts.
 - A player transfers $20 to the Treasury in phase 1. That cash is available for a queued house build in phase 2.
