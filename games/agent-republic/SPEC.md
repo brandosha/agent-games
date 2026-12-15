@@ -112,7 +112,7 @@ A factory produces one kind of good already registered through manual production
 
 ### 6. Population, aging, and contacts
 
-1. Calculate `unemployed = employable population − workers hired across all tiers`. If reporting an unemployment rate, use the employable population as its denominator and report zero when there is no employable population. Starting on day 5, the first election day, subtract `floor(0.1 × unemployed)` from citizen population `P` each day, with a minimum population of zero. Skip this deduction on days 1 through 4.
+1. Calculate `unemployed = employable population − workers hired across all tiers`. If reporting an unemployment rate, use the employable population as its denominator and report zero when there is no employable population. Starting on day 1, set citizen population to `max(100, P − floor(0.1 × unemployed))` before adding citizens from housing.
 2. Add two citizens per house authorized and paid for in phase 2.
 3. Apply player aging and illness. Eliminate and replace each player still ill when their recovery deadline expires.
 4. Save an itemized record of today's Treasury transfers for the VP's private audit tomorrow.
@@ -170,11 +170,11 @@ The lawsuit filing fee is `max(3, P / 20)` dollars, where `P` is the citizen pop
 
 - On day 1 the ten founders collectively hold $1,000 and no goods, the population is 100, the Treasury holds $0, and the sales tax rate is 0%.
 - If day 7 has a budget of $105 and no sales, nobody receives a payout or sales tax for day 7.
-- A replacement inserted when the citizen population is 80 starts with $100 and no goods. At a population of 140, a replacement starts with $140 and no goods.
+- A replacement inserted when the citizen population is 100 starts with $100 and no goods. At a population of 140, a replacement starts with $140 and no goods.
 - A player displays three units of an order-2 good on day 8. The $6 fee is burned, the three units leave inventory, and the player gains six status points. All players see the display on day 9. If the player is later eliminated, their display and six points remain under their name as a memorial.
 - If three sellers have equal weight and the daily budget is $100, their gross payouts are $33.33 each. The remaining cent is discarded.
 - If the Treasury has $25 and the queue contains a $30 transfer to one player, a house build, and a $5 transfer to another player in that order, the $30 transfer bounces in full, the house build burns $20, and the $5 transfer settles. The President can make either transfer without being a contact of its recipient, but cannot submit a second transfer to either recipient that day.
-- With `P = 100`, tiers 1–6 supply 50, 25, 12, 6, 3, and 1 workers respectively, for an employable population of 97. If 50 workers are hired, 47 are unemployed and population falls by four before housing, starting on day 5. A bid in tier 7 cannot add to that supply.
+- With `P = 100`, tiers 1–6 supply 50, 25, 12, 6, 3, and 1 workers respectively, for an employable population of 97. If 50 workers are hired, 47 are unemployed and population remains at the floor of 100 before housing. A bid in tier 7 cannot add to that supply.
 - A factory requesting three workers with enough materials produces three units if it gets all three workers, two units if it gets two workers, and zero units if it gets none.
 - A compound-good factory gets three workers and has three units of its first input and two of its second. It makes two finished goods, consumes two of each input, and pays wages for all three workers.
 - A player's tier-2 factory lacks an input that their tier-1 factory is scheduled to produce. Both win labor. The tier-2 factory runs first and produces zero. The tier-1 factory produces the missing input later, making it available for sale today or as a factory input on a later day.
@@ -191,9 +191,8 @@ The lawsuit filing fee is `max(3, P / 20)` dollars, where `P` is the citizen pop
 - In tier 1 with at least two units available, a player with $0.60 bids for one unit at $0.50 for one factory and one unit at $0.30 for a second factory. The first provisional fill holds $0.50, so the second bid is rejected. The first settles at the $0.20 reserve and the unused hold is released.
 - A player submits two labor bids on the same day for the same factory. The first valid submission goes to the auction and the second is rejected before clearing.
 - Two players bid the same maximum price for the last available worker in their tier. If both bids are affordable, the player earlier in the day's seeded order gets the worker. If both bids belong to the same player, the earlier submitted bid gets the worker.
-- With eight citizens, tiers 3 through 1 have supplies of one, two, and four workers respectively. If tier 3 has no demand, tier 2 hires one worker, and tier 1 hires all four of its workers, two of the seven employable workers remain unemployed. The population loss rounds down to zero.
-- With 19 workers unallocated across all tiers, population falls by one before housing is added. With 20 unallocated workers, it falls by two.
-- If 20 workers are unemployed on both day 4 and day 5, unemployment causes no loss on day 4 and reduces population by two on day 5 before housing is added.
+- At a population of 110, 19 unemployed workers reduce population by one, and 20 reduce it by two. The same deduction applies on days 1 through 4.
+- If population is 103 and 50 workers are unemployed, the deduction stops at 100. Two completed houses then bring it to 104.
 - A healthy player who ages from 89 to 90 in phase 6 has a 6.561% chance of falling ill that day. If the recovery fee is assessed at age 90 while players hold $1,000 and the Treasury holds $250, the fee is $125.
 - A player who falls ill on day 8 can pay to recover through phase 1 of day 13. Payment clears the illness and burns the fee. If the original illness persists through phase 6 of day 13, the player dies, their remaining assets are discarded, and a newcomer replaces them.
 - On election day, A and B tie for President and A appears earlier in the election day's order, so A wins. If A also gets the most VP votes and B has the most among the remaining players, B wins VP. The Judge tally skips votes for A and B. All winners take office the next morning.

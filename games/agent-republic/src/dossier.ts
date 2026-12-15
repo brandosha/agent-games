@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { actionSchemas, officeOf, voteSchema, type ActionType } from "./model.js";
+import { actionSchemas, currentRulesVersion, officeOf, populationRules, voteSchema, type ActionType } from "./model.js";
 import { availableActions } from "./government.js";
 import { ensure } from "./economy.js";
 import type { RecordEvent, Store } from "./store.js";
@@ -84,6 +84,11 @@ function playerRecord({ audience: _audience, ...event }: RecordEvent): Omit<Reco
 
 export function createSnapshot(store: Store, run: string, player: string) {
   const state = store.state(run);
+  const version = store.rulesVersion(run);
+  const populationPolicy = populationRules[version];
+  const spec = readFileSync(specUrl, "utf8");
+  const rules = version === currentRulesVersion ? spec :
+    `> This saved run begins unemployment decay on day ${populationPolicy.decayStartDay} with a population floor of ${populationPolicy.minimum}. These values override the population rule and examples below.\n\n${spec}`;
   const owner = Object.hasOwn(state.players, player) ? state.players[player] : undefined;
   ensure(owner?.active && state.order.includes(player) && state.phase === "actions", "Player turn is not open");
   const snapshots = store.events(run).filter(event => (event.visibleDay ?? event.day) <= state.day &&
@@ -98,15 +103,16 @@ export function createSnapshot(store: Store, run: string, player: string) {
   const factoryCount = new Map<string, number>();
   for (const factory of Object.values(state.factories)) factoryCount.set(factory.owner, (factoryCount.get(factory.owner) ?? 0) + 1);
   return {
-    run, day: state.day, phase: state.phase, player, rules: readFileSync(specUrl, "utf8"), actionHelp,
+    run, day: state.day, phase: state.phase, player, rules, actionHelp,
     records: snapshots,
     dossier: {
       identity: { id: player, name: owner.profile.name, office: officeOf(state, player) ?? null },
       run, day: state.day, phase: state.phase, objective: quotedSection(guide, "## Shared objective"),
+      baseGoodsGuidance: quotedSection(guide, "### Base goods"),
       profile: owner.profile.profile,
       journalPrompt: quotedSection(guide, "### Daily journal prompt"),
       previousJournal: owner.journal,
-      state: { cashDollars: owner.cash / 100, status: owner.status, population: state.population,
+      state: { cashDollars: owner.cash / 100, status: owner.status, population: state.population, populationPolicy,
         tax: state.tax, contacts: owner.contacts, inventory: owner.inventory,
         recovery: owner.illSince === undefined ? null : {
           deadline: owner.illSince + 5,

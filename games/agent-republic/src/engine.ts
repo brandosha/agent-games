@@ -1,5 +1,5 @@
 import { actionSchemas, activeIds, officeOf, offices, random, shuffle, submissionSchema, voteSchema,
-  type Action, type ActionType, type Event, type SavedAction, type State } from "./model.js";
+  type Action, type ActionType, type Event, type RulesVersion, type SavedAction, type State } from "./model.js";
 import { earlyAction, ensure, resolveMarket, type Emit } from "./economy.js";
 import { authorized, deliverReports, eliminate, government, payDueOrders, phaseOneCourt, resolveElection } from "./government.js";
 
@@ -153,7 +153,7 @@ function ageAndAdvance(state: State, history: Event[], emit: Emit) {
   deliverReports(state, history, emit);
 }
 
-export function advanceState(state: State, submissions: Submission[], history: Event[], key: string, emit: Emit) {
+export function advanceState(state: State, submissions: Submission[], history: Event[], key: string, emit: Emit, version: RulesVersion) {
   if (state.phase === "replacement") throw new Error(`Replacement required for ${state.replacement}`);
   if (state.phase === "actions") {
     collectActions(state, submissions, emit);
@@ -167,7 +167,7 @@ export function advanceState(state: State, submissions: Submission[], history: E
     state.resolveStep = "market";
   }
   if (state.resolveStep === "market") {
-    resolveMarket(state, state.accepted, key, emit);
+    resolveMarket(state, state.accepted, key, emit, version);
     state.agingQueue = state.order.filter(id => state.players[id]?.active);
     state.resolveStep = "aging";
   }

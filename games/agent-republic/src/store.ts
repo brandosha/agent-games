@@ -3,12 +3,12 @@ import { DatabaseSync } from "node:sqlite";
 import { advanceState, parse } from "./engine.js";
 import { ensure } from "./economy.js";
 import { insertReplacement } from "./government.js";
-import { initialize, profileSchema, restoreProfile, submissionSchema, type Event, type Phase, type State } from "./model.js";
+import { currentRulesVersion, initialize, profileSchema, restoreProfile, submissionSchema,
+  type Event, type Phase, type RulesVersion, type State } from "./model.js";
 
 export type RecordEvent = Event & { id: string };
 type Row = Record<string, string | number | null>;
 const json = JSON.stringify;
-const rulesVersion = 2;
 
 function restoreState(raw: string): State {
   const state = JSON.parse(raw) as State;
@@ -57,14 +57,15 @@ export class Store {
     }
   }
 
-  init(run: string, seed: number, profiles: unknown, recipeKey = randomBytes(32).toString("hex")) {
+  init(run: string, seed: number, profiles: unknown, recipeKey = randomBytes(32).toString("hex"),
+    version: RulesVersion = currentRulesVersion) {
     ensure(Number.isSafeInteger(seed), "Seed must be an integer");
     const founders = profileSchema.array().length(10).parse(profiles);
     ensure(new Set(founders.map(player => player.id)).size === 10, "Founder IDs must be unique");
     return this.transaction(() => {
       ensure(!this.db.prepare("SELECT 1 FROM republic_runs WHERE id = ?").get(run), "Run already exists");
       const state = initialize(seed, founders);
-      this.db.prepare("INSERT INTO republic_runs VALUES (?, ?, ?, ?)").run(run, json(state), recipeKey, rulesVersion);
+      this.db.prepare("INSERT INTO republic_runs VALUES (?, ?, ?, ?)").run(run, json(state), recipeKey, version);
       this.logInput(run, state, "init", { seed, profiles: founders });
       return this.status(run);
     });
@@ -76,10 +77,17 @@ export class Store {
     return row;
   }
 
-  state(run: string): State {
+  private playableRun(run: string) {
     const row = this.runRow(run);
-    ensure(row.rules_version === rulesVersion, "This run uses an incompatible rules version. Start a new run for daily ballot actions.");
-    return restoreState(String(row.state));
+    const version = row.rules_version;
+    ensure(version === 2 || version === currentRulesVersion, "This run uses an incompatible rules version. Start a new run.");
+    return { state: String(row.state), recipe_key: String(row.recipe_key), rules_version: version };
+  }
+
+  rulesVersion(run: string): RulesVersion { return this.playableRun(run).rules_version; }
+
+  state(run: string): State {
+    return restoreState(this.playableRun(run).state);
   }
 
   events(run: string): RecordEvent[] {
@@ -114,12 +122,14 @@ export class Store {
   }
 
   status(run: string) {
-    const state = this.state(run);
+    const row = this.playableRun(run);
+    const state = restoreState(row.state);
     const submitted = new Set(this.submissions(run, state.day, state.phase).map(row => row.player));
     const outstanding = state.phase === "actions"
       ? state.order.filter(player => state.players[player]?.active && !submitted.has(player))
       : [];
-    return { run, day: state.day, phase: state.phase, population: state.population, treasuryCents: state.treasury,
+    return { run, day: state.day, phase: state.phase, rulesVersion: row.rules_version,
+      population: state.population, treasuryCents: state.treasury,
       offices: state.offices, electionOffices: state.election, outstanding, replacement: state.replacement ?? null };
   }
 
@@ -149,15 +159,15 @@ export class Store {
       ensure(!status.replacement, `Replacement required for ${status.replacement}`);
       ensure(!close || phase === "actions", "Only daily action collection can be closed explicitly");
       ensure(close || !status.outstanding.length, `Missing submissions: ${status.outstanding.join(", ")}`);
-      const row = this.runRow(run);
-      const state = restoreState(String(row.state));
+      const row = this.playableRun(run);
+      const state = restoreState(row.state);
       this.logInput(run, state, "advance", { day, phase, close });
       if (close) {
         const insert = this.db.prepare("INSERT INTO republic_submissions VALUES (?, ?, ?, ?, NULL, 'missed', 0)");
         for (const player of status.outstanding) insert.run(run, day, phase, player);
       }
       const inputs = this.submissions(run, day, phase).map(row => ({ player: String(row.player), raw: row.raw as string | null }));
-      advanceState(state, inputs, this.events(run), String(row.recipe_key), this.emit(run, state));
+      advanceState(state, inputs, this.events(run), row.recipe_key, this.emit(run, state), row.rules_version);
       this.save(run, state);
       return this.status(run);
     });
@@ -192,15 +202,14 @@ export class Store {
   }
 
   verifyReplay(run: string) {
-    const original = this.runRow(run);
-    ensure(original.rules_version === rulesVersion, "Unsupported rules version for replay");
+    const original = this.playableRun(run);
     const inputs = this.db.prepare("SELECT kind, value FROM republic_operator_inputs WHERE run = ? ORDER BY seq").all(run);
     const replay = new Store(":memory:");
     try {
       for (const input of inputs) {
         if (input.kind === "init") {
           const data = JSON.parse(String(input.value)) as { seed: number; profiles: unknown[] };
-          replay.init(run, data.seed, data.profiles.map(restoreProfile), String(original.recipe_key));
+          replay.init(run, data.seed, data.profiles.map(restoreProfile), original.recipe_key, original.rules_version);
         } else if (input.kind === "advance") {
           const data = JSON.parse(String(input.value)) as { day: number; phase: Phase; close: boolean };
           const status = replay.status(run);
@@ -216,7 +225,7 @@ export class Store {
       }
       const withoutIds = (events: RecordEvent[]) => events.map(({ id, ...event }) => event);
       const eventCount = replay.events(run).length;
-      ensure(json(replay.state(run)) === json(restoreState(String(original.state))) &&
+      ensure(json(replay.state(run)) === json(restoreState(original.state)) &&
         json(withoutIds(replay.events(run))) === json(withoutIds(this.events(run))), "Replay did not match stored state and events");
       return { run, matched: true, eventCount };
     } finally {

@@ -4,6 +4,12 @@ export const offices = ["president", "vp", "judge"] as const;
 export type Office = typeof offices[number];
 export const phases = ["actions", "resolve", "replacement"] as const;
 export type Phase = typeof phases[number];
+export const populationRules = {
+  2: { minimum: 0, decayStartDay: 5 },
+  3: { minimum: 100, decayStartDay: 1 },
+} as const;
+export type RulesVersion = keyof typeof populationRules;
+export const currentRulesVersion: RulesVersion = 3;
 const profileIdentity = z.strictObject({
   id: z.string().regex(/^[\w-]{1,60}$/).refine(id => !["treasury", "__proto__", "constructor", "prototype"].includes(id)),
   name: z.string().min(1),

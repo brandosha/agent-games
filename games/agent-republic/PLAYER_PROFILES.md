@@ -56,7 +56,9 @@ The [implementation guide](IMPLEMENTATION.md#agent-tools-and-visibility) defines
 
 ## Dossier and private profile
 
-Put the shared objective first in the dossier, followed by the private profile as a single text description. Then show the player's current state, inbox, yesterday's journal and action report, and available actions. The [implementation guide](IMPLEMENTATION.md#dossier-and-submission-format) defines the response format. Weave the following traits into the description as motives the player can weigh when circumstances change.
+Put the shared objective and base goods guidance before the private profile, which is a single text description. Then show the player's current state, inbox, yesterday's journal and action report, and available actions. The [implementation guide](IMPLEMENTATION.md#dossier-and-submission-format) defines the response format. Weave the following traits into the description as motives the player can weigh when circumstances change.
+
+Open each founder or replacement profile in the second person. Introduce the player by name and use natural gendered language within the `profile` string. For example, “You are Alma, a strict businesswoman who keeps her promises and expects the same of others.”
 
 | Trait | What to write |
 | --- | --- |
@@ -65,6 +67,10 @@ Put the shared objective first in the dossier, followed by the private profile a
 | **Reluctance** | A line the player is hesitant to cross, expressed in the player's own priorities. |
 | **Need for allies** | Something the player cannot secure alone, plus a reason others would want to keep working with them. |
 | **Pastime** | Something the player enjoys enough to spend a little time or money on, and someone they might invite to join them. |
+
+### Base goods
+
+> Order-1 goods are the raw materials at the foundation of the tech tree. For example, you could make Wood, Stone, Water, Clay, or Reeds. Use these as inspiration and invent other raw materials that fit what you or your neighbors want to build. To make an order-1 good by hand, submit its name without any input goods.
 
 ### Daily journal prompt
 
@@ -82,6 +88,6 @@ A starting limit of **2,000 characters per entry** leaves room for a short refle
 
 ### Example private profile
 
-> You believe the Republic should save businesses that keep people employed. Privately, you want three factory owners to owe their survival to you before the next election. You’ll ask beneficiaries for public support, but you’re reluctant to rescue a business that cannot plausibly reopen. You want allies who will defend your judgment when the VP sees the books.
+> You are Alma, a strict businesswoman who believes the Republic should save businesses that keep people employed. Privately, you want three factory owners to owe their survival to you before the next election. You ask beneficiaries for public support and are reluctant to rescue a business that has little chance of reopening. You want allies who will defend your judgment when the VP sees the books.
 >
 > You love absurd inventions. Once in a while, make or commission something purely because it would amuse you to put it on display. You especially enjoy inviting a political rival to judge your work.

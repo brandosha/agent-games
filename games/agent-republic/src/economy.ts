@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
-import { cents, connect, nextId, officeOf, type Action, type Event, type SavedAction, type State } from "./model.js";
+import { cents, connect, nextId, officeOf, populationRules,
+  type Action, type Event, type RulesVersion, type SavedAction, type State } from "./model.js";
 
 export type Emit = (kind: string, audience: Event["audience"], data: Event["data"], visibleDay?: number) => void;
 export function ensure(condition: unknown, message: string): asserts condition {
@@ -139,7 +140,7 @@ function manual(state: State, player: string, action: Extract<Action, { type: "m
   emit("production", [player], { player, good: id, quantity: 1 });
 }
 
-export function resolveMarket(state: State, actions: SavedAction[], key: string, emit: Emit) {
+export function resolveMarket(state: State, actions: SavedAction[], key: string, emit: Emit, version: RulesVersion) {
   const active = actions.filter(({ player }) => state.players[player]?.active);
   const bids = active.flatMap(({ player, action }) => action.type === "labor_bid" ? [{
     player, action, price: cents(action.max_bid), filled: 0,
@@ -232,7 +233,8 @@ export function resolveMarket(state: State, actions: SavedAction[], key: string,
   const unemployed = employable - hired;
   emit("market", "public", { budget, labor, employable, hired, unemployed, sales,
     rate: weight ? budget / Number(weight) / 100 : null });
-  if (state.day >= 5) state.population = Math.max(0, state.population - Math.floor(unemployed / 10));
+  const { minimum, decayStartDay } = populationRules[version];
+  if (state.day >= decayStartDay) state.population = Math.max(minimum, state.population - Math.floor(unemployed / 10));
   state.population += 2 * state.housing;
   state.housing = 0;
 }

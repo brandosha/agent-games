@@ -16,15 +16,26 @@ export AGENT_REPUBLIC_DB="$run_dir/run.sqlite"
 npm run --silent agent-republic -- --help
 ```
 
-Give `init` a JSON array of exactly ten players. Each entry has three string fields: `id`, `name`, and `profile`. Write the private profile as a single description. The following generates a starter roster. Edit the descriptions to give the players different ambitions before initializing a playtest.
+Give `init` a JSON array of exactly ten players. Each entry has three string fields: `id`, `name`, and `profile`. Write the private profile as a single description that introduces the player by name and uses gendered language that fits the character. The [full starting roster](founders.json) is ready to pass to `--file`. The following generates a shorter example roster.
 
 ```sh
 node - > "$run_dir/founders.json" <<'NODE'
-const names = ['Mara', 'Ivo', 'Nell', 'Ada', 'Ren', 'Eli', 'Sol', 'Uma', 'Tao', 'Wren'];
-const founders = names.map(name => ({
+const characters = [
+  ['Mara', 'a strict businesswoman who wants to become the Republic’s most reliable supplier'],
+  ['Ivo', 'a patient man who enjoys teaching a trade and wants apprentices to remember him'],
+  ['Nell', 'a woman who collects odd inventions and dreams of hosting the Republic’s finest exhibition'],
+  ['Ada', 'a blunt businesswoman who keeps careful accounts and wants the same of the Treasury'],
+  ['Ren', 'a man who enjoys bringing rival traders together and wants to broker a lasting alliance'],
+  ['Eli', 'a cautious businessman who wants neighbors to turn to him when their businesses are in trouble'],
+  ['Sol', 'a woman who loves a good wager and wants to earn a reputation for paying out fairly'],
+  ['Uma', 'a determined woman who wants the Republic to build enough housing for workers to stay'],
+  ['Tao', 'a man who treats production like a puzzle and wants to invent a good everyone needs'],
+  ['Wren', 'a woman who plays correspondence chess and wants to make the courts more predictable'],
+];
+const founders = characters.map(([name, description]) => ({
   id: name.toLowerCase(),
   name,
-  profile: 'You want to keep essential businesses open and become known as a reliable supplier. You look for trading partners who keep their word and hesitate to make promises that depend on untested suppliers. You collect unusual inventions for fun.'
+  profile: `You are ${name}, ${description}.`
 }));
 console.log(JSON.stringify(founders, null, 2));
 NODE
@@ -37,7 +48,7 @@ npm run --silent agent-republic -- status --run valley-01
 
 ## Collect and advance a turn
 
-1. Run `status` to check the saved `day`, `phase`, outstanding player IDs, and any pending replacement. The `treasuryCents` field is in cents; money amounts submitted in player actions are in dollars.
+1. Run `status` to check the saved `day`, `phase`, `rulesVersion`, outstanding player IDs, and any pending replacement. The `treasuryCents` field is in cents. Money amounts submitted in player actions are in dollars.
 2. Use `collect` for Codex players and `submit` for scripted or manually authored responses. They can fill different slots in the same phase. The engine records one submission per player and phase.
 3. Run `advance` when the day has its inputs. It resolves the day and opens the next day, or pauses if a replacement is needed. After an election day, the next morning starts with the winners already in office.
 

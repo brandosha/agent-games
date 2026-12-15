@@ -8,6 +8,7 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createSnapshot } from "../games/agent-republic/src/dossier.js";
+import { resolveMarket } from "../games/agent-republic/src/economy.js";
 import { Store } from "../games/agent-republic/src/store.js";
 import type { State } from "../games/agent-republic/src/model.js";
 
@@ -16,6 +17,43 @@ const profiles = Array.from({ length: 10 }, (_, n) => ({
 }));
 const run = "valley";
 const submission = (actions: unknown[] = [], journal = "") => JSON.stringify({ actions, journal });
+
+test("new runs apply day-one decay with a floor of 100 before adding housing", () => {
+  const db = new Store(":memory:");
+  try {
+    assert.equal(db.init(run, 42, profiles).rulesVersion, 3);
+    assert.deepEqual(createSnapshot(db, run, "p0").dossier.state.populationPolicy, { minimum: 100, decayStartDay: 1 });
+    const aboveFloor = db.state(run);
+    aboveFloor.population = 120;
+    resolveMarket(aboveFloor, [], "fixture", () => {}, 3);
+    assert.equal(aboveFloor.population, 109);
+
+    const withHousing = db.state(run);
+    withHousing.population = 108;
+    withHousing.housing = 2;
+    resolveMarket(withHousing, [], "fixture", () => {}, 3);
+    assert.equal(withHousing.population, 104);
+    assert.equal(db.advance(run, true).population, 100);
+    assert.equal(db.verifyReplay(run).matched, true);
+  } finally {
+    db.close();
+  }
+});
+
+test("saved version 2 runs keep their population rules on advance and replay", () => {
+  const db = new Store(":memory:");
+  try {
+    db.init(run, 42, profiles, undefined, 2);
+    const snapshot = createSnapshot(db, run, "p0");
+    assert.deepEqual(snapshot.dossier.state.populationPolicy, { minimum: 0, decayStartDay: 5 });
+    assert.match(snapshot.rules, /This saved run begins unemployment decay on day 5 with a population floor of 0/);
+    for (let day = 1; day <= 4; day++) assert.equal(db.advance(run, true).population, 100);
+    assert.equal(db.advance(run, true).population, 91);
+    assert.equal(db.verifyReplay(run).matched, true);
+  } finally {
+    db.close();
+  }
+});
 
 test("saved multi-field profiles resume and replay as one private description", () => {
   const db = new Store(":memory:");
@@ -247,6 +285,10 @@ test("turn snapshots protect player history and the stdio MCP rejects another pl
     const snapshotA = createSnapshot(db, run, "p0");
     const snapshotB = createSnapshot(db, run, "p1");
     const snapshotC = createSnapshot(db, run, "p2");
+    assert.equal(snapshotA.dossier.baseGoodsGuidance, snapshotB.dossier.baseGoodsGuidance);
+    assert.match(snapshotA.dossier.baseGoodsGuidance, /Wood, Stone, Water, Clay, or Reeds/);
+    assert.match(snapshotA.dossier.baseGoodsGuidance, /invent other raw materials/);
+    assert.deepEqual(snapshotA.dossier.state.goods, []);
     assert.equal(snapshotB.dossier.inbox[0]?.data.text, "a".repeat(495) + "[...]");
     const journal = snapshotA.records.find(record => record.kind === "journal");
     assert.ok(journal);
