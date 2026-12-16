@@ -35,7 +35,7 @@ When text exceeds its limit, keep the prefix that fits and append `[...]`, inclu
 
 ## Documents
 
-- In phase 1, `create_document` creates an original with a unique ID, the submitted text, the creator's player ID, and the creation day. The original is immutable. Burn half the broadcast fee at the time of creation, rounded to the nearest cent with half cents rounded up. The creator starts as the sole holder.
+- In phase 1, `create_document` creates an original with a unique ID, the submitted text, the creator's player ID, and the creation day. The original is immutable. Text must contain 1–4,000 Unicode code points. Over-limit submissions are rejected before charging the fee. On success, burn half the broadcast fee at the time of creation, rounded to the nearest cent with half cents rounded up. The creator starts as the sole holder.
 - `transfer_document` gives a document you hold to a living social contact immediately in phase 1. The document moves as a single original with no fee or change to its text or metadata. Only the current holder can retrieve the original. Document IDs held by the player appear in their dossier. The sender and recipient can see a private transfer receipt.
 - Authorship and date identify the original. Its claims and promises have no automatic enforcement. A player's elimination discards the documents they hold. Originals already held by someone else survive.
 
@@ -65,7 +65,7 @@ The engine maintains a catalog keyed by hashed good ID. Each entry stores the go
 
 #### Private journal
 
-In the daily journal entry, the player describes how they feel and records short-term plans for the next few days, medium-term goals for the coming weeks, and long-term ambitions for their lifetime and legacy. Store the entry under the player's identity and submission day. Include yesterday's entry in that same player's next daily dossier and prompt so a fresh agent instance can continue from it. Show it alongside the action report so the player can reconcile their plans with what actually happened after submission. Among players, only the author can read the journal. A replacement player never inherits it.
+In the daily journal entry, the player describes how they feel, records what other players did to earn or lose their trust, and considers leverage when a real opportunity exists. They distinguish observed events from suspicions and record how those events affect their next choices. They include short-term plans for the next 1–3 days, medium-term goals for the coming weeks, and long-term ambitions for their lifetime and legacy. The dossier asks players to aim for 2,000 characters or fewer. Store the entry under the player's identity and submission day. Include yesterday's entry in that same player's next daily dossier and prompt so a fresh agent instance can continue from it. Show it alongside the action report so the player can reconcile their plans with what actually happened after submission. Among players, only the author can read the journal. A replacement player never inherits it.
 
 ### 2. Government and court resolution
 

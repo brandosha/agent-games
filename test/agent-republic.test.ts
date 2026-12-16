@@ -103,15 +103,22 @@ test("a document's original follows its holder and stays out of the former holde
   const clients: Client[] = [];
   try {
     db.init(run, 42, profiles);
-    const text = "I can supply timber for the workshop next week.";
+    const text = "🪶".repeat(4000);
     const recipient = db.state(run).players.p0!.contacts[0]!;
     assert.ok(!db.state(run).players.p0!.contacts.includes("p9"));
-    db.submit(run, 1, "actions", "p0", submission([{ type: "create_document", text }]));
+    db.submit(run, 1, "actions", "p0", submission([
+      { type: "create_document", text: `${text}x` }, { type: "create_document", text },
+    ]));
     db.advance(run, true);
     const original = { id: "document-1", creator: "p0", createdDay: 1, text };
     assert.equal(db.state(run).players.p0!.cash, 9750);
     assert.equal(db.state(run).treasury, 0);
-    assert.deepEqual(createSnapshot(db, run, "p0").documents, [original]);
+    const creator = createSnapshot(db, run, "p0");
+    assert.deepEqual(creator.documents, [original]);
+    const textSchema = creator.actionHelp.create_document?.properties?.text;
+    assert.ok(textSchema && typeof textSchema === "object");
+    assert.equal(textSchema.maxLength, 4000);
+    assert.ok(creator.dossier.actionReport.some(event => event.data.reason === "text: Document text must be at most 4000 characters"));
     const transfer = (to: string) => ({ type: "transfer_document", to, document_id: original.id });
     db.submit(run, 2, "actions", "p0", submission([transfer("p9"), transfer(recipient), transfer(recipient)]));
     db.advance(run, true);
@@ -712,8 +719,13 @@ test("turn snapshots protect player history and the stdio MCP rejects another pl
     const snapshotA = createSnapshot(db, run, "p0");
     const snapshotB = createSnapshot(db, run, "p1");
     const snapshotC = createSnapshot(db, run, "p2");
+    assert.equal(snapshotA.dossier.objective, snapshotB.dossier.objective);
+    assert.match(snapshotA.dossier.objective, /An ally is someone you choose to trust/);
+    assert.equal(snapshotA.dossier.journalPrompt, snapshotB.dossier.journalPrompt);
+    assert.match(snapshotA.dossier.journalPrompt, /separate what you observed from what you suspect/);
+    assert.match(snapshotA.dossier.journalPrompt, /Leverage, when there’s a real opening/);
     assert.equal(snapshotA.dossier.baseGoodsGuidance, snapshotB.dossier.baseGoodsGuidance);
-    assert.match(snapshotA.dossier.baseGoodsGuidance, /Wood, Stone, Water, Clay, or Reeds/);
+    assert.match(snapshotA.dossier.baseGoodsGuidance, /Copper Ore, Gold Ore, Hides, Raw Meat, Fish, and Grain/);
     assert.match(snapshotA.dossier.baseGoodsGuidance, /invent other raw materials/);
     assert.equal(snapshotA.dossier.citizenMarketGuidance, snapshotB.dossier.citizenMarketGuidance);
     assert.match(snapshotA.dossier.citizenMarketGuidance, /order²/);

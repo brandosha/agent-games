@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { actionInRulesVersion, actionSchemaFor, actionSchemas, currentRulesVersion, maxFactoryWorkers, officeOf, populationRules, type ActionType } from "./model.js";
+import { actionInRulesVersion, actionSchemaFor, actionSchemas, currentRulesVersion, maxDocumentCharacters, maxFactoryWorkers, officeOf, populationRules, type ActionType } from "./model.js";
 import { availableActions } from "./government.js";
 import { ensure } from "./economy.js";
 import type { RecordEvent, Store } from "./store.js";
@@ -157,7 +157,7 @@ export function createSnapshot(store: Store, run: string, player: string) {
       objective: quotedSection(guide, "## Shared objective"),
       dailyActionsGuidance: "Submit one ordered actions array and one private journal. Immediate actions such as cash transfers, displays, and factory builds run first. Government and due court orders resolve before labor. Factory and manual production follow the labor auction. Queued goods transfers settle before Citizen Market sales. Use the day's seeded player order for ties unless a rule specifies another priority.",
       baseGoodsGuidance: version >= 6 ? quotedSection(guide, "### Base goods") :
-        "Order-1 goods are raw materials such as Wood, Stone, Water, Clay, or Reeds. Invent other raw materials as needed. To make one by hand, submit its name without inputs.",
+        "Order-1 goods are raw materials such as Wood, Stone, Water, Clay, Reeds, Copper Ore, Gold Ore, Hides, Raw Meat, Fish, and Grain. Invent other raw materials as needed. To make one by hand, submit its name without inputs.",
       factoryLaborGuidance: [
         `Building a factory burns $3 × ${version < 7 ? "output order × " : ""}4^n, where n is the number of factories you already own.`,
         version >= 6
@@ -184,7 +184,7 @@ export function createSnapshot(store: Store, run: string, player: string) {
           ? "Display one order-2 or higher unit per day and at most once per good ID in your lifetime."
           : "One display per day can contain multiple units of any order."}`,
       governmentGuidance: "Regular elections begin on day 5 and repeat every 20 days. Vote in your daily batch. Winners take office the next morning. The VP proposes bills, the President signs them into immediate effect, and the VP can change sales tax immediately. Court orders take effect five days after announcement unless canceled. If you cannot pay an enforceable order, your available cash goes to the recipient and you go bankrupt. Pay to recover from illness by the deadline shown in your dossier, five days after falling ill.",
-      ...(version >= 7 ? { documentGuidance: "Create immutable private documents for half the broadcast fee. Only the holder can read the text, creator, and creation day with get_record using a document ID. Transfer a document to a living contact to give them sole access to the original." } : {}),
+      ...(version >= 7 ? { documentGuidance: `Create immutable private documents of up to ${maxDocumentCharacters} characters for half the broadcast fee. Only the holder can read the text, creator, and creation day with get_record using a document ID. Transfer a document to a living contact to give them sole access to the original.` } : {}),
       journalPrompt: quotedSection(guide, "### Daily journal prompt"),
       moneyConvention: "All monetary amounts in this dossier, history, and action inputs are in dollars.",
       rulesRecord: "rules",

@@ -15,6 +15,7 @@ export const populationRules = {
 export type RulesVersion = keyof typeof populationRules;
 export const currentRulesVersion: RulesVersion = 7;
 export const maxFactoryWorkers = 15;
+export const maxDocumentCharacters = 4000;
 const profileIdentity = z.strictObject({
   id: z.string().regex(/^[\w-]{1,60}$/).refine(id => !["treasury", "__proto__", "constructor", "prototype"].includes(id)),
   name: z.string().min(1),
@@ -84,7 +85,11 @@ export const actionSchemas = {
   vote: voteSchema(),
   dm: z.strictObject({ type: z.literal("dm"), to: id, text }),
   broadcast: z.strictObject({ type: z.literal("broadcast"), text }),
-  create_document: z.strictObject({ type: z.literal("create_document"), text })
+  create_document: z.strictObject({
+    type: z.literal("create_document"),
+    text: text.refine(value => Array.from(value).length <= maxDocumentCharacters,
+      `Document text must be at most ${maxDocumentCharacters} characters`).meta({ maxLength: maxDocumentCharacters }),
+  })
     .describe("Create an immutable private document for half the broadcast fee. Its ID is listed in your next dossier if you still hold it."),
   transfer_document: z.strictObject({ type: z.literal("transfer_document"), to: id, document_id: id })
     .describe("Give a document you currently hold to a living social contact. Only the new holder can read it."),
