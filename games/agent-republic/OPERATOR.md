@@ -137,6 +137,7 @@ npm run --silent agent-republic -- verify-replay --run valley-01
 - `inspect` returns events in ascending record ID order. For the next page, pass the previous response's `next` value to `--after`. Stop when `next` is `null`. The example uses `20` as an illustration; event IDs can have gaps. The default page size is 50 and the maximum is 100.
 - `submissions` returns the raw action batches, including any ballots, alongside the journals, source, and envelope validation flag. A missed turn recorded by explicit collection closure has `raw: null`.
 - `snapshot` returns the current authorized view for one active player during collection. It includes the dossier and visible history used by MCP. See [local MCP debugging](IMPLEMENTATION.md#agent-tools-and-visibility) for launching the server with that snapshot.
+- For a run stored in `.agent-republic/<run>/run.sqlite`, run `scripts/agent-republic-snapshot.sh <run> <player-id>` to save `snapshot-<player-id>.json` in your current directory.
 - `verify-replay` replays saved inputs in a temporary database and checks the resulting state and events against the saved run. It returns `matched: true` with an event count when they agree.
 
 `inspect` and `submissions` are operator views and can contain private information, including journals or messages. Store exports alongside the private run database.

@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { cents, connect, maxFactoryWorkers, nextId, officeOf, populationRules,
+import { cents, citizenSaleWeight, connect, maxCitizenSales, maxFactoryWorkers, nextId, officeOf, populationRules,
   type Action, type Event, type Good, type RulesVersion, type SavedAction, type State } from "./model.js";
 
 export type Emit = (kind: string, audience: Event["audience"], data: Event["data"], visibleDay?: number) => void;
@@ -37,7 +37,13 @@ function shorten(text: string, limit: number, player: string, emit: Emit) {
   return sent;
 }
 
-export function delivery(state: State, player: string, action: Extract<Action, { type: "transfer" }>, emit: Emit, queued = false) {
+type Transfer = Extract<Action, { type: "transfer" }>;
+
+function deferredTransfer(action: Transfer, version: RulesVersion) {
+  return version >= 10 ? action.to !== "treasury" : action.queued === true;
+}
+
+function delivery(state: State, player: string, action: Transfer, emit: Emit, deferred: boolean, afterProduction = false) {
   const sender = state.players[player]!;
   const target = state.players[action.to];
   ensure(action.to === "treasury" || (target?.active && sender.contacts.includes(action.to)), "Recipient must be a living social contact");
@@ -45,21 +51,23 @@ export function delivery(state: State, player: string, action: Extract<Action, {
     ensure(!action.good && action.quantity === undefined && !action.queued, "Cash transfers cannot contain goods or queue");
     const amount = cents(action.amount);
     ensure(amount > 0, "Transfer must be at least one cent");
+    if (deferred && !afterProduction) return false;
     charge(state, player, amount);
     if (action.to === "treasury") state.treasury += amount;
     else target!.cash += amount;
     emit("transfer", [player, action.to], { from: player, to: action.to, amount });
-    return;
+    return true;
   }
   ensure(target && action.good && state.goods[action.good] && action.quantity !== undefined, "A goods transfer requires a good and quantity");
-  if (action.queued && !queued) return;
-  const quantity = queued ? Math.min(sender.inventory[action.good] ?? 0, action.quantity) : action.quantity;
+  if (deferred && !afterProduction) return false;
+  const quantity = deferred ? Math.min(sender.inventory[action.good] ?? 0, action.quantity) : action.quantity;
   if (quantity) {
     stock(state, player, action.good, -quantity);
     stock(state, action.to, action.good, quantity);
     emit("transfer", [player, action.to], { from: player, to: action.to, good: action.good, quantity });
   }
   if (quantity < action.quantity) emit("warning", [player], { reason: "Partial transfer", requested: action.quantity, quantity });
+  return true;
 }
 
 export function earlyAction(state: State, player: string, action: Action, key: string, emit: Emit, version: RulesVersion): boolean {
@@ -102,8 +110,7 @@ export function earlyAction(state: State, player: string, action: Action, key: s
       return true;
     }
     case "transfer":
-      delivery(state, player, action, emit);
-      return !action.queued;
+      return delivery(state, player, action, emit, deferredTransfer(action, version));
     case "display": {
       const good = state.goods[action.good];
       ensure(good && (owner.inventory[good.id] ?? 0) >= action.quantity, "Display goods unavailable");
@@ -141,8 +148,13 @@ export function earlyAction(state: State, player: string, action: Action, key: s
       const count = Object.values(state.factories).filter(factory => factory.owner === player).length;
       const basePrice = version >= 7 ? 300 : 300 * good.order;
       charge(state, player, basePrice * 4 ** count);
-      if ("name" in action) produceOne(state, player, good, emit);
-      else stock(state, player, good.id, -1);
+      if ("name" in action) {
+        if (version >= 9) {
+          registerGood(state, good, emit);
+          for (const input of good.inputs) stock(state, player, input, -1);
+          (state.newFactoryUnits ??= []).push({ player, good: good.id });
+        } else produceOne(state, player, good, emit);
+      } else stock(state, player, good.id, -1);
       const id = nextId(state, "factory");
       state.factories[id] = { id, owner: player, good: good.id, created: state.serial };
       emit("factory_built", [player], { factory: id, good: good.id });
@@ -188,14 +200,22 @@ function recipe(state: State, player: string, name: string, submittedInputs: str
   return good;
 }
 
-function produceOne(state: State, player: string, good: Good, emit: Emit) {
+function registerGood(state: State, good: Good, emit: Emit) {
   if (!state.goods[good.id]) {
     state.goods[good.id] = good;
     emit("discovery", "public", { good: good.id, name: good.name, order: good.order, tier: good.tier });
   }
+}
+
+function creditProducedUnit(state: State, player: string, good: string, emit: Emit) {
+  stock(state, player, good, 1);
+  emit("production", [player], { player, good, quantity: 1 });
+}
+
+function produceOne(state: State, player: string, good: Good, emit: Emit) {
+  registerGood(state, good, emit);
   for (const input of good.inputs) stock(state, player, input, -1);
-  stock(state, player, good.id, 1);
-  emit("production", [player], { player, good: good.id, quantity: 1 });
+  creditProducedUnit(state, player, good.id, emit);
 }
 
 function manual(state: State, player: string, action: Extract<Action, { type: "manual_production" }>, key: string, emit: Emit) {
@@ -211,6 +231,35 @@ function manual(state: State, player: string, action: Extract<Action, { type: "m
   ensure(good.inputs.every(id => (inventory[id] ?? 0) > 0), "Manual factory run requires both recipe inputs");
   ensure(Number.isSafeInteger((inventory[good.id] ?? 0) + 1), "Invalid output quantity");
   produceOne(state, player, good, emit);
+}
+
+function sellToCitizens(state: State, actions: SavedAction[], emit: Emit, version: RulesVersion, budget: number,
+  materialHolds?: Map<string, Map<string, number>>) {
+  const weights = new Map<string, bigint>();
+  const quantities = new Map<string, number>();
+  const sales = [];
+  for (const { player, action } of actions) {
+    if (action.type !== "sell") continue;
+    const good = state.goods[action.good];
+    if (!good) continue;
+    const available = (state.players[player]!.inventory[good.id] ?? 0) - (materialHolds?.get(player)?.get(good.id) ?? 0);
+    const remaining = version >= 9 ? maxCitizenSales - (quantities.get(player) ?? 0) : Infinity;
+    const quantity = Math.min(action.quantity, available, remaining);
+    if (quantity <= 0) continue;
+    stock(state, player, good.id, -quantity);
+    quantities.set(player, (quantities.get(player) ?? 0) + quantity);
+    weights.set(player, (weights.get(player) ?? 0n) + citizenSaleWeight(quantity, good.order, version));
+    sales.push({ player, good: good.id, name: good.name, order: good.order, quantity });
+  }
+  const weight = [...weights.values()].reduce((a, b) => a + b, 0n);
+  for (const [player, value] of weights) {
+    const gross = Number(BigInt(budget) * value / weight);
+    const tax = Math.round(gross * state.tax);
+    state.players[player]!.cash += gross - tax;
+    state.treasury += tax;
+    emit("market_payout", [player], { player, gross, tax });
+  }
+  return { sales, rate: weight ? budget / Number(weight) / 100 : null };
 }
 
 export function resolveMarket(state: State, actions: SavedAction[], key: string, emit: Emit, version: RulesVersion) {
@@ -302,6 +351,18 @@ export function resolveMarket(state: State, actions: SavedAction[], key: string,
     for (const bid of fills) if (!ignoredForMaterials.has(bid)) reportShortfall(bid);
   }
   for (const bid of bids) if (bid.action.tier > top) emit("warning", [bid.player], { factory: bid.action.factory_id, reason: "This tier has no workers" });
+  const budget = state.population * 100 + labor;
+  const unemployed = employable - hired;
+  const settleMarket = () => {
+    const { sales, rate } = sellToCitizens(state, active, emit, version, budget, version >= 9 ? materialHolds : undefined);
+    emit("market", "public", { budget, labor, employable, hired, unemployed, sales, rate });
+    return sales;
+  };
+  const earlySales = version >= 9 ? settleMarket() : undefined;
+  for (const { player, good } of state.newFactoryUnits ?? []) {
+    if (state.players[player]?.active) creditProducedUnit(state, player, good, emit);
+  }
+  delete state.newFactoryUnits;
   for (const bid of awarded) {
     const good = state.goods[state.factories[bid.action.factory_id]!.good]!;
     const quantity = version >= 4 ? bid.filled :
@@ -319,40 +380,20 @@ export function resolveMarket(state: State, actions: SavedAction[], key: string,
     }
   }
   for (const { player, action } of active) {
-    if (action.type !== "transfer" || !action.queued) continue;
+    if (action.type !== "transfer" || !deferredTransfer(action, version)) continue;
     try {
-      delivery(state, player, action, emit, true);
+      delivery(state, player, action, emit, true, true);
     } catch (error) {
       emit("action_error", [player], { action: action.type, reason: (error as Error).message });
     }
   }
-  const weights = new Map<string, bigint>();
-  const sales = [];
-  for (const { player, action } of active) {
-    if (action.type !== "sell") continue;
-    const good = state.goods[action.good];
-    if (!good) continue;
-    const quantity = Math.min(action.quantity, state.players[player]!.inventory[good.id] ?? 0);
-    if (!quantity) continue;
-    stock(state, player, good.id, -quantity);
-    weights.set(player, (weights.get(player) ?? 0n) + BigInt(quantity) * BigInt(good.order) ** 2n);
-    sales.push({ player, good: good.id, name: good.name, order: good.order, quantity });
-  }
-  const weight = [...weights.values()].reduce((a, b) => a + b, 0n);
-  const budget = state.population * 100 + labor;
-  for (const [player, value] of weights) {
-    const gross = Number(BigInt(budget) * value / weight);
-    const tax = Math.round(gross * state.tax);
-    state.players[player]!.cash += gross - tax;
-    state.treasury += tax;
-    emit("market_payout", [player], { player, gross, tax });
-  }
-  const unemployed = employable - hired;
-  emit("market", "public", { budget, labor, employable, hired, unemployed, sales,
-    rate: weight ? budget / Number(weight) / 100 : null });
+  const sales = earlySales ?? settleMarket();
   const { minimum, decayStartDay } = populationRules[version];
   if (state.day >= decayStartDay) state.population = Math.max(minimum, state.population - Math.floor(unemployed / 10));
-  if (version >= 6) {
+  if (version >= 8) {
+    const weightedUnitsSold = sales.reduce((total, { quantity, order }) => total + BigInt(quantity) * BigInt(order), 0n);
+    state.population += Number(weightedUnitsSold / 8n);
+  } else if (version >= 6) {
     const unitsSold = sales.reduce((total, sale) => total + sale.quantity, 0);
     state.population += Math.round(unitsSold / 20);
   }

@@ -51,9 +51,13 @@ Use MCP for the agent-facing tools. Each tool reads from the player's authorized
 
 The history view includes public records and private records this player is authorized to read, such as their own journal entries or reports already delivered to them. Keep submitted actions, sealed bids, and messages from other players on the current day out of every tool result until the rules make them visible. Return player-authored content with its author and record type as in-world data. The runtime accepts one final response for the current turn. The read tools leave game state untouched.
 
-Version 7 supports `create_document` with `text` and `transfer_document` with `to` and `document_id`. List the currently held IDs in the dossier and include the authorized originals in the private snapshot for `get_record`. Keep document creation payloads out of player-facing history so a former holder cannot retrieve the original through an old action record. Operators retain the submitted actions for inspection and replay.
+Version 7 introduced `create_document` with `text` and `transfer_document` with `to` and `document_id`. Starting with version 10, list held and authored IDs separately. The authorized snapshot lets creators reread their originals even after transfer or loss of the holder. Keep holder identities out of the document payload and creation payloads out of player-facing history. Operators retain submitted actions for inspection and replay.
 
 Project each Citizen Market settlement to public rows with `order`, `quantity`, and average gross `unitPrice` in dollars. Split each seller's settled gross cents across their orders in proportion to sale weight, assigning remaining cents by largest fractional share and then lower order. Aggregate those cents by order and round the average per unit to cents. Apply this projection to both new and historical records. The underlying operator record retains the budget, clearing rate, labor figures, and individual sales.
+
+Starting with version 9, settle the Citizen Market after labor and before production, using today's wages, cubic order weights, and a cap of 15 actual units per seller. Reserve hired production inputs before allowing sales. Queue the first unit from factory construction in the checkpoint and credit it after sales, alongside the day's production. Queued player transfers still settle after production. Versions 2 through 8 retain their post-production market and squared weights.
+
+Starting with version 10, `transfer` has one settlement time after production for all player-to-player cash and goods transfers. The schema drops `queued`. Cash gifts to the Treasury still settle immediately, and Treasury payments follow the government phase.
 
 Derive each day's public `labor_market` history record from its accepted labor bids and settled fills. Group fills by tier and paid wage and expose only `tier`, `wage` in dollars per worker, and `quantity` in `prices`. Show yesterday's record data in `dossier.laborReport`. Derive historical reports without changing stored events or replay inputs.
 
@@ -85,13 +89,15 @@ Store the current simulation state and its history in the same database. The ope
 - Save each submitted response as received, including the ordered actions, journal, and any malformed or rejected input. Identify it by simulation, day, phase, and player. Keep it after that player dies or is replaced.
 - Record each action's outcome, including its effective payload, settled amount or quantity, errors, and warnings. Keep the original text and the delivered version when a message is truncated. Store completed public and private events so the operator can reconstruct what happened and the engine can answer authorized history queries.
 - Checkpoint the current day and phase, player and game state, pending actions and deliveries, and seeded random state. Commit resolved outcomes and the corresponding checkpoint in one database transaction. On restart, resume from the saved phase with any submissions already received and apply each action at most once. Reuse the private recipe key configured for the simulation.
-- Record the rules version, simulation seed, and original inputs needed for replay, including founder and replacement profiles, daily submissions with any ballots, and explicit closures of action collection. Replay from those inputs without calling the agents again. New runs use rules version 7. Count successful display IDs against the order recorded in the goods catalog. Saved versions 2 through 6 continue to use their recorded rules. Earlier development runs with a separate ballot phase remain available through `inspect` and `submissions`.
+- Record the rules version, simulation seed, and original inputs needed for replay, including founder and replacement profiles, daily submissions with any ballots, and explicit closures of action collection. Replay from those inputs without calling the agents again. New runs use rules version 10. Count successful display IDs against the order recorded in the goods catalog. Saved versions 2 through 9 continue to use their recorded rules. Earlier development runs with a separate ballot phase remain available through `inspect` and `submissions`.
 
 Operator commands `inspect` and `submissions` expose persisted events and raw submissions. `inspect` accepts `--after` and `--limit` to page through the run. `verify-replay` recomputes state and events in a temporary database and compares them with the saved run.
 
 The operator can inject anonymous DMs and broadcasts before the first submission of an open day. These use the existing `dm` and `broadcast` events with a null sender. A private injection is visible to its recipient in the open day's inbox. A broadcast uses public event visibility. Record the original text in the operator input log so replay applies the same truncation and delivery.
 
 Sales-driven population growth was added within version 6. Replaying an earlier version 6 run can diverge if its sales would have increased population under the new rule.
+
+Versions 6 and 7 add `round(total units sold / 20)` citizens after unemployment decay. Versions 8 and later add `floor(sum(quantity sold × order) / 8)` citizens. Housing adds two citizens per completed house in all supported versions.
 
 ### Settlement checks
 

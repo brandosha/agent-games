@@ -12,13 +12,13 @@ The ten founding players each start with $100 and no goods. The opening citizen 
 
 Every player's age and factory count are public.
 
-A player transfer moves goods or cash unilaterally from one player to another. Players can submit any number of transfers per day. Players can negotiate an exchange over DM, but each party submits their own transfer. Each transfer settles independently, without checking whether the other party fulfilled their side. Any player can also transfer their own cash to the Treasury. Debit the player's cash and credit the Treasury during phase 1, with no contact requirement. Outbound Treasury transfers follow the government resolution rules.
+A player transfer moves goods or cash unilaterally from one player to another after production. Players can submit any number of transfers per day. Players can negotiate an exchange over DM, but each party submits their own transfer. Each transfer settles independently, without checking whether the other party fulfilled their side. Any player can also transfer their own cash to the Treasury. Debit the player's cash and credit the Treasury during phase 1, with no contact requirement. Outbound Treasury transfers follow the government resolution rules.
 
 ## Communication and social contacts
 
 The [social graph rules](SOCIAL_GRAPH.md) define the public founding graph, replacement, communication, and introductions.
 
-- Players can send one free DM per eligible recipient per day. Contacts can DM each other, and sitting officials can also DM other sitting officials. DMs arrive in the recipient's inbox at the start of the next day. Player-to-player cash and goods transfers require a contact edge. Check contact eligibility at submission and again at settlement for queued transfers.
+- Players can send one free DM per eligible recipient per day. Contacts can DM each other, and sitting officials can also DM other sitting officials. DMs arrive in the recipient's inbox at the start of the next day. Player-to-player cash and goods transfers require a contact edge at submission and again at settlement.
 - Each player can make one public broadcast per day for `max($3, 0.005 × private money supply)`. Free public declarations linked to a lawsuit follow the court rules.
 - Each player can sponsor one successful introduction per day for `0.02 × private money supply`. Introductions create a permanent contact between two of the sponsor's own contacts and enforce the five-contact cap on both recipients.
 - Private money supply is the sum of active players' cash balances immediately before the action, excluding the Treasury. Deduct and burn each broadcast and introduction fee.
@@ -36,8 +36,8 @@ When text exceeds its limit, keep the prefix that fits and append `[...]`, inclu
 ## Documents
 
 - In phase 1, `create_document` creates an original with a unique ID, the submitted text, the creator's player ID, and the creation day. The original is immutable. Text must contain 1–4,000 Unicode code points. Over-limit submissions are rejected before charging the fee. On success, burn half the broadcast fee at the time of creation, rounded to the nearest cent with half cents rounded up. The creator starts as the sole holder.
-- `transfer_document` gives a document you hold to a living social contact immediately in phase 1. The document moves as a single original with no fee or change to its text or metadata. Only the current holder can retrieve the original. Document IDs held by the player appear in their dossier. The sender and recipient can see a private transfer receipt.
-- Authorship and date identify the original. Its claims and promises have no automatic enforcement. A player's elimination discards the documents they hold. Originals already held by someone else survive.
+- `transfer_document` gives a document you hold to a living social contact immediately in phase 1. The document moves as a single original with no fee or change to its text or metadata. The current holder and the creator can read it. Only the holder can transfer it, and authorship alone gives no right to recover it or see who holds it. The dossier lists held and authored documents separately. The sender and recipient can see a private transfer receipt.
+- Authorship and date identify the original. Its claims and promises have no automatic enforcement. When a holder is eliminated, the document ceases to have a holder and can no longer be transferred. The creator's read access remains.
 
 ## Goods catalog and inventory
 
@@ -58,8 +58,8 @@ The engine maintains a catalog keyed by hashed good ID. Each entry stores the go
 - Show all players yesterday's displays and deliver yesterday's DMs to their recipients. Deliver yesterday's itemized Treasury transfer audit privately to the sitting VP. Deliver any subpoena results due today privately to the sitting Judge.
 - Each player submits one ordered batch of daily actions and a private journal entry after receiving the day's information. They may submit a journal with no actions. Collect the submissions simultaneously. Players cannot revise a submission or respond to another player's submission that day. Resolve the submitted actions in the phase order below, using the daily player order and the order of actions within each submission where applicable.
 - Record validation errors and resolution warnings for the individual actions they affect. Reject invalid actions and continue processing the remaining actions under the normal rules. In the player's next daily prompt and dossier, show a private action report that identifies each affected action, explains what happened, and states whether it was rejected or processed with a change.
-- Players send DMs, make public broadcasts, and submit player transfers and contact introductions. They can transfer goods already on hand in this phase or queue transfers that rely on today's production for settlement in phase 4. Players also display goods from inventory, build or duplicate factories, file lawsuits, and publish declarations in cases where they are a party. Ill players can pay to recover.
-- Each player can queue one manual run and submit labor bids, including a bid for the factory they chose to run manually. A sealed labor bid names a factory, its tier, the number of workers requested, and the wage offered per worker. The bid's tier must match the factory's tier. Each factory can submit one labor bid per day. Keep its first valid submission and reject any additional submissions for that factory that day. Players can submit any number of sale commitments, including goods they expect to produce or receive before the Citizen Market clears. Other players' sealed submissions stay private.
+- Players send DMs, make public broadcasts, and submit player transfers and contact introductions. Cash and goods transfers between players settle in phase 5. Players also display goods from inventory, build or duplicate factories, file lawsuits, and publish declarations in cases where they are a party. Ill players can pay to recover.
+- Each player can queue one manual run and submit labor bids, including a bid for the factory they chose to run manually. A sealed labor bid names a factory, its tier, the number of workers requested, and the wage offered per worker. The bid's tier must match the factory's tier. Each factory can submit one labor bid per day. Keep its first valid submission and reject any additional submissions for that factory that day. Players can submit any number of sale commitments. Each player can sell at most 15 units in total from stock available when the Citizen Market clears. Other players' sealed submissions stay private.
 - The President submits outbound Treasury transfers, house builds, and bill signatures. The VP proposes bills and can set the sales tax rate directly. The Judge can file lawsuits personally or on behalf of the Republic, announce rulings, issue payment orders, close cases, cancel pending court actions, and issue up to one subpoena per day for an open case. Players can submit impeachment proposals and ratifying votes. Any sitting officer can submit a resignation.
 - Use the day's opening citizen population to calculate each tier's base labor supply and the base Citizen Market budget. The population changes in phase 6 feed into the next day's opening population.
 
@@ -95,11 +95,19 @@ When processing a bid, award up to the requested number of workers, with a maxim
 
 The next day's dossier shows a public labor report with the number of workers hired at each paid wage in each tier. Sum hires across all factories at the same tier and wage. Publish only the tier, wage in dollars per worker, and quantity hired. Bidders, factories, and unfilled bids stay private. A day with no hires has an empty report.
 
-### 4. Production
+### 4. Citizen Market
 
+1. After labor clears, compute the day's budget as `B = P × $1 + Total Labor Spent` using today's wages.
+2. Fill each player's sale commitments in submission order, up to 15 units total across all goods and up to the available stock. Exclude the inputs reserved for hired production. New production and player transfers arrive after the market closes. There is no penalty for a shortfall. A sale of quantity `q` of order `o` contributes `q × o³` to the seller's weight. Sum those weights for each seller and across all sellers.
+3. For a market with positive total weight, compute the clearing rate as `B / total weight`. Calculate each gross payout from the unrounded clearing rate and round it down to whole cents. Any residual cents in the budget are discarded and never credited. Calculate the current sales tax on the rounded gross payout, round the tax to the nearest cent, credit it to the Treasury, and credit the remainder to the seller. Consume the units sold. If nothing sells, make no payouts or tax credits and discard the entire budget for distribution.
+4. For each order with sales, publish only the total units sold and their average gross price per unit, rounded to cents. Calculate that price from gross seller payouts before sales tax. The public report groups all goods of the same order and contains no seller names, good names or IDs, individual sales, market budget, or clearing rate. Each seller sees their own payout privately.
+
+### 5. Production
+
+- Credit the first unit from each successful factory construction to the builder's inventory after the market closes.
 - Run factories in the order their bids were filled in phase 3, from highest tier to lowest. A factory produces one unit of its configured good per worker awarded. A tier-1 factory uses no materials. For a compound good, each unit consumes one unit of each of the two recipe inputs reserved in phase 3. Add the output to the owner's inventory. Every recipe input has a lower tier than the finished good, so any factory making that input runs later in the day.
 - After hired production, run each player's one queued manual action at a factory they own, even if that factory hired workers today. The run produces one additional unit with no cash fee or hired labor. A compound good still consumes one unit of each recipe input from the stock available at that time.
-- After production finishes, fill queued player goods transfers from available inventory before allocating the sender's stock to Citizen Market commitments. When queued transfers compete for the same stock, process them in the order they entered the queue. For each transfer, move up to its requested quantity from the stock remaining when it is processed. Goods received in this step are available for the recipient's Citizen Market commitments that day.
+- After production finishes, settle player-to-player cash and goods transfers in the order they were accepted. Cash transfers settle in full if the sender's balance covers the amount. Goods transfers move up to the requested quantity from the stock available when reached. Received cash and goods are available for the next day's early actions, auction, and Citizen Market.
 
 #### Manual production
 
@@ -109,24 +117,17 @@ Submit `manual_production` with your `factory_id`. The run uses the factory's re
 
 - To build a tier-1 factory in phase 1, submit the output name. Its good has order and tier 1 and requires no inputs. Names that differ only in case refer to the same base good.
 - To build a compound-good factory, submit the output name and two distinct input good IDs. The player must hold and consume one unit of each input. The output's order is the sum of the inputs' orders, and its tier is one higher than the highest input tier. The same input pair gives the same good ID in either order. Base goods and recipes use separate ID namespaces. Owning a finished good does not authorize construction. To duplicate a factory, submit the name and, for a compound good, its inputs again.
-- Burn `$3 × 4^n` in cash, where `n` is the number of factories the player owns when the build is processed. Each successful build adds a factory of the output's tier and immediately produces one unit. A failed build leaves the wallet, inventory, catalog, and factory count unchanged.
+- Burn `$3 × 4^n` in cash, where `n` is the number of factories the player owns when the build is processed. Each successful build immediately adds a factory of the output's tier. Its first unit is credited in phase 5. A failed build leaves the wallet, inventory, catalog, and factory count unchanged.
 - If the output ID is new, publish it with the submitted name in its original case, tier, and order. Otherwise use the existing catalog entry. The first successful construction in the day's player order sets the name. Factory owners can see their own recipes. The public catalog does not reveal which inputs produce a compound good.
 
 #### Factory demolition
 
 Submit `demolish_factory` with the `factory_id` of a factory you own. The engine removes it immediately in phase 1. Demolition has no fee or salvage, and previously produced inventory and the good's catalog entry remain. Any labor bid or manual run already queued for the factory is canceled. A canceled manual run still uses the day's manual allowance. Later production actions targeting the removed factory are rejected. The factory stops counting toward construction costs as soon as it is removed, including for later builds in the same batch.
 
-### 5. Citizen Market
-
-1. Compute the day's budget as `B = P × $1 + Total Labor Spent`.
-2. Sell from each seller's remaining inventory after queued transfers, up to the committed quantity. Unfilled transfer or sale quantities due to a production shortfall carry no penalty. Each unit sold contributes its good's squared order as weight. A sale of quantity `q` of order `o` contributes `q × o²`. Sum those weights for each player and across all players.
-3. For a market with positive total weight, compute the clearing rate as `B / total weight`. Calculate each gross payout from the unrounded clearing rate and round it down to whole cents. Any residual cents in the budget are discarded and never credited. Calculate the current sales tax on the rounded gross payout, round the tax to the nearest cent, credit it to the Treasury, and credit the remainder to the seller. Consume the units sold. If nothing sells, make no payouts or tax credits and discard the entire budget for distribution.
-4. For each order with sales, publish only the total units sold and their average gross price per unit, rounded to cents. Calculate that price from gross seller payouts before sales tax. The public report groups all goods of the same order and contains no seller names, good names or IDs, individual sales, market budget, or clearing rate. Each seller sees their own payout privately.
-
 ### 6. Population, aging, and contacts
 
 1. Calculate `unemployed = employable population − workers hired across all tiers`. If reporting an unemployment rate, use the employable population as its denominator and report zero when there is no employable population. Starting on day 1, set citizen population to `max(100, P − floor(0.1 × unemployed))` before adding new citizens.
-2. Add two citizens per house authorized and paid for in phase 2. Also add `round(total units sold / 20)` citizens, rounding to the nearest whole citizen with halves rounded up. Count only actual Citizen Market sales and count each unit equally across all orders and tiers. Both sources of growth affect the next day's opening population.
+2. Add two citizens per house authorized and paid for in phase 2. For each actual Citizen Market sale, multiply the quantity sold by the good's order. Sum those amounts across all sales, divide by eight, and round down to get the number of additional citizens. Both sources of growth affect the next day's opening population.
 3. Apply player aging and illness. Eliminate and replace each player still ill when their recovery deadline expires.
 4. Save an itemized record of today's Treasury transfers for the VP's private audit tomorrow.
 
@@ -206,7 +207,7 @@ The lawsuit filing fee is `max(3, P / 20)` dollars, where `P` is the citizen pop
 - Two players bid the same wage for the last available worker in their tier. If both can afford and supply that worker, the player earlier in the day's seeded order gets the worker. If both bids belong to the same player, the earlier submitted bid gets the worker.
 - At a population of 110, 19 unemployed workers reduce population by one, and 20 reduce it by two. The same deduction applies on days 1 through 4.
 - If population is 103 and 50 workers are unemployed, the deduction stops at 100. Two completed houses then bring it to 104.
-- If the Citizen Market buys nine order-1 units and one order-2 unit, their combined sale adds one citizen after unemployment decay. Any completed houses add citizens on top of that.
+- If the Citizen Market buys six order-1 units and one order-2 unit, their combined weight of eight adds one citizen after unemployment decay. Any completed houses add citizens on top of that.
 - A healthy player who ages from 89 to 90 in phase 6 has a 6.561% chance of falling ill that day. If the recovery fee is assessed at age 90 while players hold $1,000 and the Treasury holds $250, the fee is $125.
 - A player who falls ill on day 8 can pay to recover through phase 1 of day 13. Payment clears the illness and burns the fee. If the original illness persists through phase 6 of day 13, the player dies, their remaining assets are discarded, and a newcomer replaces them.
 - On election day, A and B tie for President and A appears earlier in the election day's order, so A wins. If A also gets the most VP votes and B has the most among the remaining players, B wins VP. The Judge tally skips votes for A and B. All winners take office the next morning.
@@ -215,9 +216,9 @@ The lawsuit filing fee is `max(3, P / 20)` dollars, where `P` is the citizen pop
 - A motion filed on day 8 expires at the start of day 23 unless the target leaves the office earlier. If the target goes bankrupt on day 10, the motion expires then and the special election is on day 11.
 - If the VP resigns on day 10, the seat is immediately vacant and any impeachment motion targeting that VP expires. The former VP remains an active player, and a special election for VP runs on day 11.
 - A bill signed on day 8 is public and in effect on day 8. A sales tax change made directly by the VP on day 8 is used for that day's Citizen Market.
-- A factory produces two units during phase 4. Its owner sells one through their own Citizen Market commitment and transfers the other after production to a buyer who committed it for sale. Both players sell one unit that day.
+- A factory produces two units during phase 5. Its owner keeps one and transfers the other to a buyer. Both can offer their units to the Citizen Market the next day.
 - A player with no starting stock queues a transfer of two units and commits three of the same good for sale. If production yields three, the recipient gets two and the sender sells one. If production yields one, the recipient gets one and the sender sells zero. Neither shortfall incurs a penalty.
-- A player queues two transfers of two units each from the same stock, then has three units available after production. The first recipient gets two units, the second gets one, and the sender has zero left to sell.
+- A player commits two transfers of two units each from the same stock, then has three units available after production. The first recipient gets two units, the second gets one, and the sender has zero left.
 - Two contacts agree over DM to exchange $4 for a good. One sends the $4 and the other sends nothing. The cash transfer still settles.
 - A player sends a DM on day 8. Its recipient can read it before submitting day 9 actions and can use a day 9 DM to reply.
 - A player sends a 508-character DM and submits an invalid factory bid on day 8. The DM is delivered on day 9 with its first 495 characters followed by `[...]`. The sender's day 9 prompt and dossier show the truncation warning and why the factory bid was rejected.

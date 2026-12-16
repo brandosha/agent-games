@@ -35,7 +35,13 @@ The profiles below describe opportunities under the [game rules](SPEC.md). The R
 | **The Auction Reader** | A workshop should hire only what it can afford to put to work. | Become the producer who keeps selling while others chase the top wage. Use the public wage report to choose a tier and a bid, line up inputs, and build a second factory only when another 15-worker capacity slot is worth the construction fee. | Published wage and quantity show where competition is concentrated. They leave the bidders anonymous, so accusing a named rival of bidding up prices takes other evidence. |
 | **The Housing Advocate** | Public money should create room for new workers. | Win the presidency and get the Treasury to fund housing. Ask a VP candidate to commit to a tax rate that can finance it, then recruit producers who can employ the additional workers. | Housing also grows the next day's Citizen Market budget. A skeptic can ask why taxpayers should fund growth when private sales already add citizens, or point to unemployment if the jobs never come. |
 | **The Independent Judge** | Court rulings should survive a change of government. | Seek the judgeship and build a record on one issue, such as whether a documented supply promise justifies damages after a labor shortfall. Hear a case involving an ally and decide how much political support you can afford to lose. | A payment order can bankrupt a player. A predecessor's pending orders can be canceled by the sitting Judge, and a ruling that alienates enough allies can bring on impeachment. |
-| **The Archivist** | A promise should be recorded while both sides still agree on what was said. | Make yourself the keeper of dated originals. Ask contacts for written commitments or testimony, carry a disputed document to the person you want to persuade, or trade access to the original for a concession. | Each document has one holder. Passing it on surrenders access to the original, and the next holder can hand it to someone else. Authorship and date establish who wrote the claims and when. |
+| **The Archivist** | A promise should be recorded while both sides still agree on what was said. | Make yourself the keeper of dated originals. Ask contacts for written commitments or testimony, carry a disputed document to the person you want to persuade, or trade access to the original for a concession. | Each document has one holder who can pass it on. The author can still reread the original after it changes hands. Authorship and date establish who wrote the claims and when. |
+
+### Contracts and securities
+
+- **Written contracts.** Record a supply agreement, loan, or commission in a dated document. Name the parties, amounts, delivery or repayment dates, and what should happen if something falls short. Ask the other party to confirm by DM or issue their own dated acknowledgment. The original establishes what its creator wrote and when. A player can cite it in a dispute or hand it to a Judge who is a contact.
+- **Bearer notes.** A workshop owner could raise $10 today by issuing an original that promises to pay $12 to whoever holds it on day 14. The lender could keep the note or sell it to a contact at a price they negotiate. A promise can also call for goods or a share of future proceeds. Spell out whether the claim follows the holder or belongs to a named person. Changing possession moves the original. It does not guarantee payment.
+- **An ambition worth pursuing.** Become the issuer whose notes other players are willing to buy, or build a business by buying rivals' notes cheaply and collecting what they promised. A missed payment can make every other note from that issuer harder to sell. Players still settle each leg of a deal through existing actions and can bargain, default, or take a dispute to court.
 
 ### Ambitions that can collide
 
@@ -101,9 +107,19 @@ Open each founder or replacement profile in the second person. Introduce the pla
 
 ### Base goods
 
+> Order-1 goods are the raw materials at the foundation of the tech tree. Examples include Wood, Stone, Water, Clay, Reeds, Copper Ore, Gold Ore, Hides, Raw Meat, Fish, and Grain. Use these as inspiration and invent other raw materials that fit what you or your neighbors want to build. Build an order-1 factory by submitting its output name without any input goods. Its first unit arrives after the Citizen Market closes. You can also run the factory manually or hire workers.
+
+### Earlier factory builds
+
 > Order-1 goods are the raw materials at the foundation of the tech tree. Examples include Wood, Stone, Water, Clay, Reeds, Copper Ore, Gold Ore, Hides, Raw Meat, Fish, and Grain. Use these as inspiration and invent other raw materials that fit what you or your neighbors want to build. Build an order-1 factory by submitting its output name without any input goods. The build produces one unit, and you can make another by running the factory manually or hiring workers.
 
 ### Citizen Market
+
+> Each day, sellers share a budget equal to $1 per citizen plus today's wages. Each unit sold counts for **order³** in sale weight. One unit of an order-1, order-2, or order-3 good contributes **1, 8, or 27** respectively. Your gross payout is the budget multiplied by your share of everyone's sale weight. If the only sales are one order-1 unit and one order-2 unit with a $90 budget, their sellers get **$10 and $80** before tax.
+>
+> Submit a `sell` action for each known good you want to sell. The market clears after labor reservations and before new production. You can sell up to **15 units total per day** across all goods, filling your sale commitments in submission order from stock that your factories have not reserved. Today's production can be sold to citizens tomorrow.
+
+### Earlier Citizen Markets
 
 > Each day, sellers share a budget equal to $1 per citizen plus the wages paid that day. Every unit sold gives its seller **order²** points of sale weight. One unit of an order-1, order-2, or order-3 good contributes **1, 4, or 9** respectively. Your gross payout is the budget multiplied by your share of everyone's sale weight. Both your quantity and the other sellers' sales affect what you make.
 >

@@ -11,10 +11,17 @@ export const populationRules = {
   5: { minimum: 100, decayStartDay: 1 },
   6: { minimum: 100, decayStartDay: 1 },
   7: { minimum: 100, decayStartDay: 1 },
+  8: { minimum: 100, decayStartDay: 1 },
+  9: { minimum: 100, decayStartDay: 1 },
+  10: { minimum: 100, decayStartDay: 1 },
 } as const;
 export type RulesVersion = keyof typeof populationRules;
-export const currentRulesVersion: RulesVersion = 7;
+export const currentRulesVersion: RulesVersion = 10;
 export const maxFactoryWorkers = 15;
+export const maxCitizenSales = 15;
+export function citizenSaleWeight(quantity: number, order: number, version: RulesVersion) {
+  return BigInt(quantity) * BigInt(order) ** (version >= 9 ? 3n : 2n);
+}
 export const maxDocumentCharacters = 4000;
 const profileIdentity = z.strictObject({
   id: z.string().regex(/^[\w-]{1,60}$/).refine(id => !["treasury", "__proto__", "constructor", "prototype"].includes(id)),
@@ -46,7 +53,7 @@ export type Player = {
 };
 export type Good = { id: string; name: string; order: number; tier: number; inputs: string[] };
 export type Factory = { id: string; owner: string; good: string; created: number };
-export type GameDocument = Readonly<{ id: string; creator: string; createdDay: number; text: string }> & { holder: string };
+export type GameDocument = Readonly<{ id: string; creator: string; createdDay: number; text: string }> & { holder: string | null };
 export type Case = { id: string; filer: string; plaintiffs: string[]; defendants: string[]; claim: string; open: boolean };
 export type CourtOrder = {
   id: string; caseId: string; due: number; kind: "payment" | "ruling" | "transfer_subpoena" | "factory_subpoena";
@@ -62,6 +69,7 @@ export type State = {
   players: Record<string, Player>; order: string[]; offices: Partial<Record<Office, string>>;
   election: Office[]; special: Office[]; goods: Record<string, Good>; factories: Record<string, Factory>;
   documents?: Record<string, GameDocument>;
+  newFactoryUnits?: { player: string; good: string }[];
   cases: Record<string, Case>; orders: CourtOrder[]; bills: Record<string, { text: string; signed: boolean }>;
   motions: Record<string, { target: string; office: Office; proposer: string; official: boolean; day: number; votes: string[] }>;
   serial: number; housing: number; audit: { day: number; recipient: string; amount: number }[];
@@ -135,7 +143,17 @@ const manualFactorySchema = z.strictObject({ type: z.literal("manual_production"
 export type Action = z.infer<(typeof actionSchemas)[ActionType] | typeof factoryConstructionSchema | typeof manualFactorySchema>;
 export function actionSchemaFor(type: ActionType, version: RulesVersion, election: readonly Office[]) {
   if (type === "vote") return voteSchema(election);
-  if (type === "build_factory" && version >= 6) return factoryConstructionSchema;
+  if (type === "transfer" && version >= 10) return actionSchemas.transfer.omit({ queued: true })
+    .describe("Send cash or goods to a living contact after production. Cash gifts to the Treasury settle immediately.");
+  if (type === "create_document" && version >= 10) return actionSchemas.create_document
+    .describe("Create an immutable private document for half the broadcast fee. Its ID appears in your authored document list, and you can reread it after transferring it.");
+  if (type === "transfer_document" && version >= 10) return actionSchemas.transfer_document
+    .describe("Give a document you hold to a living contact. The creator can still read it. Only the holder can transfer it again.");
+  if (type === "build_factory" && version >= 6) return version >= 9
+    ? factoryConstructionSchema.describe("Build a factory by name. A compound factory consumes one unit of each of two distinct inputs. The first output unit arrives after today's Citizen Market.")
+    : factoryConstructionSchema;
+  if (type === "sell" && version >= 9) return actionSchemas.sell
+    .describe(`Commit goods from stock before production, excluding reserved factory inputs. An individual player can sell up to ${maxCitizenSales} units per day across all goods.`);
   if (type === "manual_production" && version >= 6) return version >= 7
     ? manualFactorySchema.describe("Run one owned factory manually per day, even if that factory also bids for labor. The extra unit uses the usual recipe inputs and costs no wages.")
     : manualFactorySchema;

@@ -132,14 +132,14 @@ function resolveGovernment(state: State, emit: Emit) {
   state.resolveStep = "court";
 }
 
-function ageAndAdvance(state: State, history: Event[], emit: Emit) {
+function ageAndAdvance(state: State, history: Event[], emit: Emit, version: RulesVersion) {
   while (state.agingQueue.length) {
     const id = state.agingQueue.shift()!;
     const player = state.players[id]!;
     player.age++;
     if (player.illSince !== undefined) {
       if (state.day >= player.illSince + 5) {
-        eliminate(state, id, "illness", emit);
+        eliminate(state, id, "illness", emit, version);
         return;
       }
     } else if (random(state) < 0.1 * (player.age / 100) ** 4) {
@@ -171,7 +171,7 @@ export function advanceState(state: State, submissions: Submission[], history: E
   }
   if (state.resolveStep === "government") resolveGovernment(state, emit);
   if (state.resolveStep === "court") {
-    payDueOrders(state, emit);
+    payDueOrders(state, emit, version);
     if (state.replacement) return;
     state.resolveStep = "market";
   }
@@ -180,5 +180,5 @@ export function advanceState(state: State, submissions: Submission[], history: E
     state.agingQueue = state.order.filter(id => state.players[id]?.active);
     state.resolveStep = "aging";
   }
-  if (state.resolveStep === "aging") ageAndAdvance(state, history, emit);
+  if (state.resolveStep === "aging") ageAndAdvance(state, history, emit, version);
 }

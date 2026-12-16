@@ -1,5 +1,5 @@
 import { charge, ensure, publicDeclaration, type Emit } from "./economy.js";
-import { activeIds, cents, connect, createPlayer, nextId, officeOf, offices, random, type Action, type Event, type Office, type Profile, type State } from "./model.js";
+import { activeIds, cents, connect, createPlayer, nextId, officeOf, offices, random, type Action, type Event, type Office, type Profile, type RulesVersion, type State } from "./model.js";
 
 const authority: Partial<Record<Action["type"], Office>> = {
   treasury_transfer: "president", build_housing: "president", sign_bill: "president",
@@ -35,7 +35,7 @@ function component(state: State, start: string): Set<string> {
   for (const id of visited) for (const neighbor of state.players[id]!.contacts) visited.add(neighbor);
   return visited;
 }
-export function eliminate(state: State, id: string, reason: string, emit: Emit) {
+export function eliminate(state: State, id: string, reason: string, emit: Emit, version: RulesVersion) {
   const player = state.players[id]!;
   player.active = false;
   player.cash = 0;
@@ -47,7 +47,9 @@ export function eliminate(state: State, id: string, reason: string, emit: Emit) 
   player.contacts = [];
   for (const [factoryId, factory] of Object.entries(state.factories)) if (factory.owner === id) delete state.factories[factoryId];
   for (const document of Object.values(state.documents ?? {})) {
-    if (document.holder === id) delete state.documents![document.id];
+    if (document.holder !== id) continue;
+    if (version >= 10) document.holder = null;
+    else delete state.documents![document.id];
   }
   const office = officeOf(state, id);
   if (office) vacate(state, office);
@@ -240,7 +242,7 @@ export function government(state: State, player: string, action: Action, emit: E
   }
 }
 
-export function payDueOrders(state: State, emit: Emit) {
+export function payDueOrders(state: State, emit: Emit, version: RulesVersion) {
   while (state.duePayments.length) {
     const id = state.duePayments.shift();
     const order = state.orders.find(item => item.id === id && item.status === "pending");
@@ -257,7 +259,7 @@ export function payDueOrders(state: State, emit: Emit) {
     else state.players[order.recipient!]!.cash += amount;
     emit("payment_enforced", "public", { order: id, caseId: order.caseId, payer: order.payer, recipient: order.recipient, amount });
     if (amount < order.amount!) {
-      eliminate(state, order.payer!, "bankruptcy", emit);
+      eliminate(state, order.payer!, "bankruptcy", emit, version);
       return;
     }
   }
