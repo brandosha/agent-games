@@ -1,4 +1,4 @@
-import { actionSchemas, activeIds, officeOf, offices, random, shuffle, submissionSchema, voteSchema,
+import { actionSchemaFor, actionSchemas, activeIds, officeOf, offices, random, shuffle, submissionSchema,
   type Action, type ActionType, type Event, type RulesVersion, type SavedAction, type State } from "./model.js";
 import { earlyAction, ensure, resolveMarket, type Emit } from "./economy.js";
 import { authorized, deliverReports, eliminate, government, payDueOrders, phaseOneCourt, resolveElection } from "./government.js";
@@ -29,11 +29,11 @@ function actionLimit(state: State, player: string, action: Action): string | und
   }
 }
 
-function validateAction(state: State, player: string, value: unknown): Action {
+function validateAction(state: State, player: string, value: unknown, version: RulesVersion): Action {
   ensure(value && typeof value === "object" && "type" in value && typeof value.type === "string" &&
     Object.hasOwn(actionSchemas, value.type), "Unknown or missing action type");
   if (value.type === "vote") ensure(state.election.length, "No election is scheduled today");
-  const schema = value.type === "vote" ? voteSchema(state.election) : actionSchemas[value.type as ActionType];
+  const schema = actionSchemaFor(value.type as ActionType, version, state.election);
   const result = schema.safeParse(value);
   ensure(result.success, result.error?.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`).join("; ") ?? "Invalid action");
   const action = result.data;
@@ -46,11 +46,15 @@ function validateAction(state: State, player: string, value: unknown): Action {
     const factory = state.factories[action.factory_id];
     ensure(factory?.owner === player && state.goods[factory.good]?.tier === action.tier, "Bid must target your factory at its own tier");
   }
+  if (action.type === "manual_production" && "factory_id" in action) {
+    ensure(Object.hasOwn(state.factories, action.factory_id) && state.factories[action.factory_id]?.owner === player,
+      "Manual production must target your own factory");
+  }
   if (action.type === "sell") ensure(Object.hasOwn(state.goods, action.good), "Unknown good");
   return action;
 }
 
-function collectActions(state: State, submissions: Submission[], emit: Emit) {
+function collectActions(state: State, submissions: Submission[], key: string, emit: Emit, version: RulesVersion) {
   const payloads = new Map(submissions.map(value => [value.player, value.raw]));
   state.accepted = [];
   for (const player of state.order) {
@@ -73,14 +77,14 @@ function collectActions(state: State, submissions: Submission[], emit: Emit) {
     result.data.actions.forEach((value, index) => {
       let action: Action | undefined;
       try {
-        action = validateAction(state, player, value);
+        action = validateAction(state, player, value, version);
         const limit = actionLimit(state, player, action);
         ensure(!limit || !used.has(limit), "Daily action allowance already used");
         if (action.type === "manual_production" || action.type === "labor_bid") {
           ensure(!mode || mode === action.type, "Manual production and factory bids cannot share a day");
           mode = action.type;
         }
-        const settled = phaseOneCourt(state, player, action, emit) || earlyAction(state, player, action, emit);
+        const settled = phaseOneCourt(state, player, action, emit) || earlyAction(state, player, action, key, emit, version);
         if (!settled) state.accepted.push({ player, index, action });
         if (limit) used.add(limit);
         emit("action_accepted", [player], { index, action, settled });
@@ -156,7 +160,7 @@ function ageAndAdvance(state: State, history: Event[], emit: Emit) {
 export function advanceState(state: State, submissions: Submission[], history: Event[], key: string, emit: Emit, version: RulesVersion) {
   if (state.phase === "replacement") throw new Error(`Replacement required for ${state.replacement}`);
   if (state.phase === "actions") {
-    collectActions(state, submissions, emit);
+    collectActions(state, submissions, key, emit, version);
     state.phase = "resolve";
     state.resolveStep = "government";
   }

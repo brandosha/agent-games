@@ -70,7 +70,7 @@ Use `snapshot` to inspect the chosen player's dossier and response schema before
 ```sh
 npm run --silent agent-republic -- snapshot --run valley-01 --player mara > "$run_dir/mara-dossier.json"
 npm run --silent agent-republic -- submit --run valley-01 --day 1 --phase actions --player mara --file - <<'JSON'
-{"actions":[{"type":"manual_production","name":"Wood"}],"journal":"I am hopeful. Short term: make Wood. Medium term: find a supplier. Long term: build a business that keeps people employed."}
+{"actions":[{"type":"build_factory","name":"Wood"}],"journal":"I am hopeful. Short term: make Wood. Medium term: find a supplier. Long term: build a business that keeps people employed."}
 JSON
 ```
 
@@ -80,7 +80,7 @@ On election day, `status` lists the contested seats in `electionOffices`. Add on
 
 ```sh
 npm run --silent agent-republic -- submit --run valley-01 --day 5 --phase actions --player mara --file - <<'JSON'
-{"actions":[{"type":"vote","votes":{"president":"mara","vp":"ivo","judge":"nell"}},{"type":"manual_production","name":"Clay"}],"journal":"Short term: make Clay. Medium term: find buyers. Long term: build a business that keeps people employed."}
+{"actions":[{"type":"vote","votes":{"president":"mara","vp":"ivo","judge":"nell"}},{"type":"build_factory","name":"Clay"}],"journal":"Short term: make Clay. Medium term: find buyers. Long term: build a business that keeps people employed."}
 JSON
 ```
 

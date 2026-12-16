@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { actionSchemas, currentRulesVersion, officeOf, populationRules, voteSchema, type ActionType } from "./model.js";
+import { actionSchemaFor, actionSchemas, currentRulesVersion, officeOf, populationRules, type ActionType } from "./model.js";
 import { availableActions } from "./government.js";
 import { ensure } from "./economy.js";
 import type { RecordEvent, Store } from "./store.js";
@@ -82,20 +82,58 @@ function playerRecord({ audience: _audience, ...event }: RecordEvent): Omit<Reco
   return { ...event, data };
 }
 
+type LaborPrice = { tier: number; wage: number; quantity: number };
+
+function playerRecords(events: RecordEvent[], day: number, player: string) {
+  const records: ReturnType<typeof playerRecord>[] = [];
+  const bidTiers = new Map<string, number>();
+  const laborPrices = new Map<string, LaborPrice>();
+  for (const event of events) {
+    if ((event.visibleDay ?? event.day) > day) continue;
+    if (event.kind === "action_accepted") {
+      const bid = actionSchemas.labor_bid.safeParse(event.data.action);
+      if (bid.success) bidTiers.set(bid.data.factory_id, bid.data.tier);
+    } else if (event.kind === "labor_fill") {
+      const { factory, wage, quantity } = event.data;
+      const tier = typeof factory === "string" ? bidTiers.get(factory) : undefined;
+      if (tier !== undefined && typeof wage === "number" && typeof quantity === "number" && quantity > 0) {
+        const key = `${tier}:${wage}`;
+        const row = laborPrices.get(key) ?? { tier, wage: wage / 100, quantity: 0 };
+        row.quantity += quantity;
+        laborPrices.set(key, row);
+      }
+    }
+    if (event.audience === "public" || event.audience.includes(player)) records.push(playerRecord(event));
+    if (event.kind === "market" && event.audience === "public") {
+      // A settled market marks the end of the day's auction, including days with no hires.
+      const prices = [...laborPrices.values()].sort((a, b) => b.tier - a.tier || b.wage - a.wage);
+      records.push({ id: `${event.id}:labor`, day: event.day, kind: "labor_market", data: { prices } });
+      bidTiers.clear();
+      laborPrices.clear();
+    }
+  }
+  return records;
+}
+
 export function createSnapshot(store: Store, run: string, player: string) {
   const state = store.state(run);
   const version = store.rulesVersion(run);
   const populationPolicy = populationRules[version];
   const spec = readFileSync(specUrl, "utf8");
+  const olderDisplayRules = version >= 4
+    ? "You may display order-2 and higher goods, one unit per good ID in your lifetime, with no cap by order."
+    : "You may repeatedly display goods of any order and can display multiple units at once.";
+  const olderLaborRules = version >= 5 ? "" : ` Bidders must be able to pay their bid for the full requested quantity. Each tier pays a uniform wage, set to the lowest winning bid if eligible demand exceeds labor supply and to the reserve otherwise. ${version === 4
+    ? "Labor bids also require unreserved recipe inputs for the full requested quantity."
+    : "Wages are due even if production runs short of materials."}`;
   const rules = version === currentRulesVersion ? spec :
-    `> This saved run begins unemployment decay on day ${populationPolicy.decayStartDay} with a population floor of ${populationPolicy.minimum}. These values override the population rule and examples below.\n\n${spec}`;
+    `> This saved run begins unemployment decay on day ${populationPolicy.decayStartDay} with a population floor of ${populationPolicy.minimum}. Housing is the source of population growth. ${olderDisplayRules}${olderLaborRules} To produce by hand, submit a name and, for a compound good, two distinct inputs to consume. To build a factory, submit its output good ID and spend one finished unit plus the construction fee. These rules apply to this saved run.\n\n${spec}`;
   const owner = Object.hasOwn(state.players, player) ? state.players[player] : undefined;
   ensure(owner?.active && state.order.includes(player) && state.phase === "actions", "Player turn is not open");
-  const snapshots = store.events(run).filter(event => (event.visibleDay ?? event.day) <= state.day &&
-    (event.audience === "public" || event.audience.includes(player))).map(playerRecord);
+  const snapshots = playerRecords(store.events(run), state.day, player);
   const guide = readFileSync(guideUrl, "utf8");
   const actionHelp = Object.fromEntries(availableActions(state, player, Object.keys(actionSchemas) as ActionType[])
-    .map(type => [type, z.toJSONSchema(type === "vote" ? voteSchema(state.election) : actionSchemas[type])]));
+    .map(type => [type, z.toJSONSchema(actionSchemaFor(type, version, state.election))]));
   const schema = {
     type: "object", required: ["actions", "journal"], additionalProperties: false,
     properties: { actions: { type: "array", items: { anyOf: Object.values(actionHelp) } }, journal: { type: "string" } },
@@ -108,17 +146,22 @@ export function createSnapshot(store: Store, run: string, player: string) {
     dossier: {
       identity: { id: player, name: owner.profile.name, office: officeOf(state, player) ?? null },
       run, day: state.day, phase: state.phase, objective: quotedSection(guide, "## Shared objective"),
-      baseGoodsGuidance: quotedSection(guide, "### Base goods"),
+      baseGoodsGuidance: version >= 6 ? quotedSection(guide, "### Base goods") :
+        "Order-1 goods are raw materials such as Wood, Stone, Water, Clay, or Reeds. Invent other raw materials as needed. To make one by hand, submit its name without inputs.",
+      citizenMarketGuidance: quotedSection(guide, "### Citizen Market"),
+      laborReport: snapshots.find(event => event.kind === "labor_market" && event.day === state.day - 1)?.data ?? null,
       profile: owner.profile.profile,
       journalPrompt: quotedSection(guide, "### Daily journal prompt"),
       previousJournal: owner.journal,
       state: { cashDollars: owner.cash / 100, status: owner.status, population: state.population, populationPolicy,
         tax: state.tax, contacts: owner.contacts, inventory: owner.inventory,
+        ...(version >= 4 ? { displayedGoods: owner.displayedGoods ?? [] } : {}),
         recovery: owner.illSince === undefined ? null : {
           deadline: owner.illSince + 5,
           priceDollars: Math.round((owner.age / 900) * (state.treasury + Object.values(state.players).reduce((sum, p) => sum + p.cash, 0))) / 100,
         },
-        factories: Object.values(state.factories).filter(factory => factory.owner === player),
+        factories: Object.values(state.factories).filter(factory => factory.owner === player)
+          .map(factory => version >= 6 ? { ...factory, inputs: state.goods[factory.good]!.inputs } : factory),
         goods: Object.values(state.goods).map(({ inputs, ...good }) => good),
         players: Object.entries(state.players).map(([id, p]) => ({
           id, name: p.profile.name, age: p.age, status: p.status, active: p.active,
@@ -132,7 +175,7 @@ export function createSnapshot(store: Store, run: string, player: string) {
       inbox: snapshots.filter(event => event.kind === "dm" && event.visibleDay === state.day && event.data.to === player),
       actionReport: snapshots.filter(event => event.day === state.day - 1 &&
         ["action_error", "warning", "action_resolved", "labor_fill", "labor_shortfall", "production", "market_payout"].includes(event.kind)),
-      recent: snapshots.filter(event => event.kind !== "journal" && event.kind !== "action_accepted" &&
+      recent: snapshots.filter(event => event.kind !== "journal" && event.kind !== "action_accepted" && event.kind !== "labor_market" &&
         (event.day === state.day - 1 || event.day === state.day)).slice(-30),
       moneyConvention: "All monetary amounts in this dossier, history, and action inputs are in dollars.",
       rulesRecord: "rules",

@@ -80,7 +80,8 @@ export class Store {
   private playableRun(run: string) {
     const row = this.runRow(run);
     const version = row.rules_version;
-    ensure(version === 2 || version === currentRulesVersion, "This run uses an incompatible rules version. Start a new run.");
+    ensure(version === 2 || version === 3 || version === 4 || version === 5 || version === currentRulesVersion,
+      "This run uses an incompatible rules version. Start a new run.");
     return { state: String(row.state), recipe_key: String(row.recipe_key), rules_version: version };
   }
 

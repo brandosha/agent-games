@@ -10,7 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { createSnapshot } from "../games/agent-republic/src/dossier.js";
 import { resolveMarket } from "../games/agent-republic/src/economy.js";
 import { Store } from "../games/agent-republic/src/store.js";
-import type { State } from "../games/agent-republic/src/model.js";
+import type { Event, SavedAction, State } from "../games/agent-republic/src/model.js";
 
 const profiles = Array.from({ length: 10 }, (_, n) => ({
   id: `p${n}`, name: `Player ${n}`, profile: "You want to create jobs, avoid waste, find suppliers, and play chess.",
@@ -18,23 +18,284 @@ const profiles = Array.from({ length: 10 }, (_, n) => ({
 const run = "valley";
 const submission = (actions: unknown[] = [], journal = "") => JSON.stringify({ actions, journal });
 
+test("factory construction discovers recipes, produces the first unit, and protects the recipe from buyers", () => {
+  const db = new Store(":memory:");
+  try {
+    db.init(run, 42, profiles);
+    const supplier = db.state(run).players.p0!.contacts[0]!;
+    const build = (name: string, inputs?: string[]) => ({ type: "build_factory", name, inputs });
+    const manual = (factory_id: string) => ({ type: "manual_production", factory_id });
+    const transfer = (to: string, good: string) => ({ type: "transfer", to, good, quantity: 1 });
+    db.submit(run, 1, "actions", "p0", submission([build("Wood")]));
+    db.submit(run, 1, "actions", supplier, submission([build("Stone")]));
+    db.advance(run, true);
+    const first = db.state(run);
+    const wood = Object.values(first.goods).find(good => good.name === "Wood")!.id;
+    const stone = Object.values(first.goods).find(good => good.name === "Stone")!.id;
+    const woodFactory = Object.values(first.factories).find(factory => factory.good === wood)!.id;
+    const stoneFactory = Object.values(first.factories).find(factory => factory.good === stone)!.id;
+    assert.equal(first.players.p0!.inventory[wood], 1);
+    assert.equal(first.players.p0!.cash, 9700);
+
+    db.submit(run, 2, "actions", "p0", submission([manual(woodFactory), manual(woodFactory)]));
+    db.submit(run, 2, "actions", supplier, submission([transfer("p0", stone), manual(stoneFactory)]));
+    db.advance(run, true);
+    db.submit(run, 3, "actions", "p0", submission([
+      { type: "manual_production", name: "Panel", inputs: [wood, stone] },
+      build("Invalid", [wood, wood]), build("Panel", [wood, stone]),
+    ]));
+    db.advance(run, true);
+    const afterBuild = db.state(run);
+    const panel = Object.values(afterBuild.goods).find(good => good.name === "Panel")!.id;
+    const panelFactory = Object.values(afterBuild.factories).find(factory => factory.good === panel)!.id;
+    assert.deepEqual(afterBuild.players.p0!.inventory, { [wood]: 1, [panel]: 1 });
+    assert.equal(afterBuild.players.p0!.cash, 7300);
+    assert.equal(Object.keys(afterBuild.factories).length, 3);
+    const builderDossier = createSnapshot(db, run, "p0").dossier;
+    assert.deepEqual(builderDossier.state.factories.find(factory => factory.id === panelFactory),
+      { ...afterBuild.factories[panelFactory], inputs: [wood, stone].sort() });
+
+    db.submit(run, 4, "actions", "p0", submission([transfer(supplier, panel), manual(panelFactory)]));
+    db.submit(run, 4, "actions", supplier, submission([transfer("p0", stone)]));
+    db.advance(run, true);
+    db.submit(run, 5, "actions", supplier, submission([{ type: "build_factory", good: panel }, manual(panelFactory)]));
+    db.advance(run, true);
+    const next = db.state(run);
+    assert.deepEqual(next.players.p0!.inventory, { [panel]: 1 });
+    assert.deepEqual(next.players[supplier]!.inventory, { [panel]: 1 });
+    assert.equal(Object.keys(next.factories).length, 3);
+    const buyer = createSnapshot(db, run, supplier);
+    assert.deepEqual(buyer.dossier.state.goods.find(good => good.id === panel), { id: panel, name: "Panel", order: 2, tier: 2 });
+    assert.ok(!buyer.records.some(event => event.day === 3 && event.kind === "action_accepted"));
+    assert.equal(buyer.dossier.actionReport.filter(event => event.kind === "action_error").length, 2);
+    assert.ok(db.verifyReplay(run).matched);
+  } finally {
+    db.close();
+  }
+});
+
 test("new runs apply day-one decay with a floor of 100 before adding housing", () => {
   const db = new Store(":memory:");
   try {
-    assert.equal(db.init(run, 42, profiles).rulesVersion, 3);
+    const { rulesVersion } = db.init(run, 42, profiles);
+    assert.equal(rulesVersion, 6);
     assert.deepEqual(createSnapshot(db, run, "p0").dossier.state.populationPolicy, { minimum: 100, decayStartDay: 1 });
     const aboveFloor = db.state(run);
     aboveFloor.population = 120;
-    resolveMarket(aboveFloor, [], "fixture", () => {}, 3);
+    resolveMarket(aboveFloor, [], "fixture", () => {}, 6);
     assert.equal(aboveFloor.population, 109);
 
     const withHousing = db.state(run);
     withHousing.population = 108;
     withHousing.housing = 2;
-    resolveMarket(withHousing, [], "fixture", () => {}, 3);
+    resolveMarket(withHousing, [], "fixture", () => {}, 6);
     assert.equal(withHousing.population, 104);
     assert.equal(db.advance(run, true).population, 100);
     assert.equal(db.verifyReplay(run).matched, true);
+  } finally {
+    db.close();
+  }
+});
+
+test("saved version 5 runs allow one lifetime display per good ID starting at order 2", () => {
+  const db = new Store(":memory:");
+  try {
+    db.init(run, 42, profiles, undefined, 5);
+    const state = db.state(run);
+    state.goods = {
+      wood: { id: "wood", name: "Wood", order: 1, tier: 1, inputs: [] },
+      panel: { id: "panel", name: "Panel", order: 2, tier: 2, inputs: ["wood", "reeds"] },
+      brick: { id: "brick", name: "Brick", order: 2, tier: 2, inputs: ["clay", "water"] },
+    };
+    state.players.p0!.inventory = { wood: 1, panel: 2, brick: 1 };
+    state.players.p1!.inventory = { panel: 1 };
+    db.db.prepare("UPDATE republic_runs SET state = ? WHERE id = ?").run(JSON.stringify(state), run);
+    const display = (good: string, quantity = 1) => ({ type: "display", good, quantity });
+    db.submit(run, 1, "actions", "p0", submission([display("wood"), display("panel", 2), display("panel")]));
+    db.advance(run, true);
+    assert.equal(db.state(run).players.p0!.cash, 9800);
+    assert.deepEqual(db.state(run).players.p0!.inventory, { wood: 1, panel: 1, brick: 1 });
+    const firstDossier = createSnapshot(db, run, "p0").dossier;
+    assert.deepEqual(firstDossier.state.displayedGoods, ["panel"]);
+    assert.ok(firstDossier.actionReport.some(event => event.data.reason === "Order-1 goods cannot be displayed"));
+    assert.equal(firstDossier.actionReport.filter(event => event.kind === "action_error").length, 2);
+
+    db.submit(run, 2, "actions", "p0", submission([display("panel"), display("brick")]));
+    db.submit(run, 2, "actions", "p1", submission([display("panel")]));
+    db.advance(run, true);
+    const next = db.state(run);
+    assert.equal(next.players.p0!.cash, 9600);
+    assert.equal(next.players.p0!.status, 4);
+    assert.deepEqual(next.players.p0!.inventory, { wood: 1, panel: 1 });
+    assert.equal(next.players.p1!.status, 2);
+    assert.deepEqual(next.players.p0!.displayedGoods, ["panel", "brick"]);
+    assert.deepEqual(next.players.p1!.displayedGoods, ["panel"]);
+  } finally {
+    db.close();
+  }
+});
+
+test("version 6 rounds total units actually sold into population growth after decay and alongside housing", () => {
+  const db = new Store(":memory:");
+  try {
+    db.init(run, 42, profiles);
+    const sales: SavedAction[] = ["wood", "panel"].map((good, index) => ({
+      player: "p0", index, action: { type: "sell", good, quantity: 100 },
+    }));
+    for (const [version, panelUnits, expected] of [[6, 0, 104], [6, 1, 105], [6, 20, 105], [6, 21, 106], [5, 21, 104]] as const) {
+      const state = db.state(run);
+      state.population = 108;
+      state.housing = 2;
+      state.goods = {
+        wood: { id: "wood", name: "Wood", order: 1, tier: 1, inputs: [] },
+        panel: { id: "panel", name: "Panel", order: 2, tier: 2, inputs: ["wood", "reeds"] },
+      };
+      state.players.p0!.inventory = { wood: 9, panel: panelUnits };
+      resolveMarket(state, sales, "fixture", (kind, _audience, data) => {
+        if (kind === "market") assert.equal(data.budget, 10800);
+      }, version);
+      assert.equal(state.population, expected, `version ${version} after ${9 + panelUnits} sales`);
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test("new runs apply independent lifetime display caps for each player and good order", () => {
+  const db = new Store(":memory:");
+  try {
+    db.init(run, 42, profiles);
+    const state = db.state(run);
+    state.goods = {
+      wood: { id: "wood", name: "Wood", order: 1, tier: 1, inputs: [] },
+      reeds: { id: "reeds", name: "Reeds", order: 1, tier: 1, inputs: [] },
+      stone: { id: "stone", name: "Stone", order: 1, tier: 1, inputs: [] },
+      panel: { id: "panel", name: "Panel", order: 2, tier: 2, inputs: ["wood", "reeds"] },
+      brick: { id: "brick", name: "Brick", order: 2, tier: 2, inputs: ["wood", "stone"] },
+      tile: { id: "tile", name: "Tile", order: 2, tier: 2, inputs: ["reeds", "stone"] },
+      mosaic: { id: "mosaic", name: "Mosaic", order: 4, tier: 3, inputs: ["panel", "tile"] },
+    };
+    state.players.p0!.inventory = { wood: 1, reeds: 1, panel: 2, brick: 1, tile: 1, mosaic: 1 };
+    state.players.p1!.inventory = { wood: 1, tile: 1 };
+    db.db.prepare("UPDATE republic_runs SET state = ? WHERE id = ?").run(JSON.stringify(state), run);
+    const display = (good: string) => ({ type: "display", good, quantity: 1 });
+    db.submit(run, 1, "actions", "p0", submission([display("wood")]));
+    db.advance(run, true);
+    db.submit(run, 2, "actions", "p0", submission([display("reeds"), display("panel")]));
+    db.advance(run, true);
+    const report = createSnapshot(db, run, "p0").dossier.actionReport;
+    assert.ok(report.some(event => event.data.reason === "Lifetime display limit reached for order 1"));
+    db.submit(run, 3, "actions", "p0", submission([display("panel"), display("brick")]));
+    db.submit(run, 3, "actions", "p1", submission([display("wood")]));
+    db.advance(run, true);
+    db.submit(run, 4, "actions", "p0", submission([display("tile"), display("mosaic")]));
+    db.submit(run, 4, "actions", "p1", submission([display("tile")]));
+    db.advance(run, true);
+
+    const { players } = db.state(run);
+    assert.deepEqual(players.p0!.displayedGoods, ["wood", "panel", "brick", "mosaic"]);
+    assert.deepEqual(players.p0!.inventory, { reeds: 1, panel: 1, tile: 1 });
+    assert.equal(players.p0!.status, 9);
+    assert.equal(players.p0!.cash, 9100);
+    assert.deepEqual(players.p1!.displayedGoods, ["wood", "tile"]);
+    const dossier = createSnapshot(db, run, "p0").dossier;
+    assert.ok(dossier.actionReport.some(event => event.data.reason === "Lifetime display limit reached for order 2"));
+  } finally {
+    db.close();
+  }
+});
+
+test("version 4 still requires full materials and charges a uniform tier wage", () => {
+  const db = new Store(":memory:");
+  try {
+    db.init(run, 42, profiles, undefined, 4);
+    assert.match(createSnapshot(db, run, "p0").rules, /Each tier pays a uniform wage/);
+    const state = db.state(run);
+    state.goods = {
+      wood: { id: "wood", name: "Wood", order: 1, tier: 1, inputs: [] },
+      stone: { id: "stone", name: "Stone", order: 1, tier: 1, inputs: [] },
+      panel: { id: "panel", name: "Panel", order: 2, tier: 2, inputs: ["wood", "stone"] },
+      prism: { id: "prism", name: "Prism", order: 3, tier: 3, inputs: ["wood", "panel"] },
+    };
+    state.players.p0!.inventory = { wood: 2, stone: 1, panel: 1 };
+    state.players.p1!.inventory = { wood: 24, stone: 24 };
+    const bid = (factory: string, player: string, good: "panel" | "prism", quantity: number, price: number): SavedAction => {
+      state.factories[factory] = { id: factory, owner: player, good, created: 1 };
+      return { player, index: 0, action: { type: "labor_bid", factory_id: factory, tier: state.goods[good]!.tier, quantity, max_bid: price } };
+    };
+    const orders = [
+      bid("upper-tier", "p0", "prism", 1, 1),
+      bid("insufficient-stock", "p0", "panel", 2, 4),
+      bid("backed", "p0", "panel", 1, 3),
+      bid("double-booked", "p0", "panel", 1, 2.5),
+      bid("other-seller", "p1", "panel", 24, 2),
+    ];
+    const events: Pick<Event, "kind" | "data">[] = [];
+    resolveMarket(state, orders, "fixture", (kind, _audience, data) => events.push({ kind, data }), 4);
+    assert.deepEqual(events.filter(event => event.kind === "warning").map(event => event.data.factory),
+      ["insufficient-stock", "double-booked"]);
+    assert.deepEqual(events.filter(event => event.kind === "labor_fill").map(event => event.data.wage), [80, 40, 40]);
+    assert.equal(state.players.p0!.cash, 9880);
+    assert.equal(state.players.p1!.cash, 9040);
+    assert.deepEqual(state.players.p0!.inventory, { prism: 1, panel: 1 });
+    assert.deepEqual(state.players.p1!.inventory, { panel: 24 });
+  } finally {
+    db.close();
+  }
+});
+
+test("labor bids pay their own wage and fill in tier and price order up to materials, cash, and labor", () => {
+  const db = new Store(":memory:");
+  try {
+    db.init(run, 42, profiles);
+    const state = db.state(run);
+    state.goods = {
+      wood: { id: "wood", name: "Wood", order: 1, tier: 1, inputs: [] },
+      stone: { id: "stone", name: "Stone", order: 1, tier: 1, inputs: [] },
+      panel: { id: "panel", name: "Panel", order: 2, tier: 2, inputs: ["wood", "stone"] },
+      prism: { id: "prism", name: "Prism", order: 3, tier: 3, inputs: ["wood", "panel"] },
+    };
+    state.players.p0!.inventory = { wood: 2, stone: 3, panel: 1 };
+    state.players.p1!.inventory = { wood: 5, stone: 5 };
+    state.players.p1!.cash = 450;
+    state.players.p2!.inventory = { wood: 25, stone: 25 };
+    state.players.p3!.inventory = { wood: 1, stone: 1 };
+    const bid = (factory: string, player: string, good: "panel" | "prism", quantity: number, price: number): SavedAction => {
+      state.factories[factory] = { id: factory, owner: player, good, created: 1 };
+      return { player, index: 0, action: { type: "labor_bid", factory_id: factory, tier: state.goods[good]!.tier, quantity, max_bid: price } };
+    };
+    const orders = [
+      bid("materials-limit", "p0", "panel", 3, 2),
+      bid("same-input", "p0", "panel", 1, 2),
+      bid("higher-tier", "p0", "prism", 1, 1),
+      bid("labor-limit", "p2", "panel", 25, 1),
+      bid("last-tie", "p3", "panel", 1, 1),
+      bid("cash-limit", "p1", "panel", 4, 1.8),
+    ];
+    const events: Pick<Event, "kind" | "data">[] = [];
+    resolveMarket(state, orders, "fixture", (kind, _audience, data) => events.push({ kind, data }), 5);
+    assert.deepEqual(events.filter(event => event.kind === "labor_fill").map(event => event.data), [
+      { factory: "higher-tier", quantity: 1, wage: 100 },
+      { factory: "materials-limit", quantity: 1, wage: 200 },
+      { factory: "cash-limit", quantity: 2, wage: 180 },
+      { factory: "labor-limit", quantity: 22, wage: 100 },
+    ]);
+    assert.deepEqual(events.filter(event => event.kind === "labor_shortfall").map(event => event.data), [
+      { factory: "materials-limit", requested: 3, filled: 1 },
+      { factory: "same-input", requested: 1, filled: 0 },
+      { factory: "cash-limit", requested: 4, filled: 2 },
+      { factory: "labor-limit", requested: 25, filled: 22 },
+      { factory: "last-tie", requested: 1, filled: 0 },
+    ]);
+    assert.equal(state.players.p0!.cash, 9700);
+    assert.equal(state.players.p1!.cash, 90);
+    assert.equal(state.players.p3!.cash, 10000);
+    assert.deepEqual(state.players.p0!.inventory, { stone: 2, prism: 1, panel: 1 });
+    assert.deepEqual(state.players.p1!.inventory, { wood: 3, stone: 3, panel: 2 });
+    const market = events.find(event => event.kind === "market")!.data;
+    assert.equal(market.hired, 26);
+    assert.equal(market.labor, 2860);
+    assert.equal(market.budget, 12860);
   } finally {
     db.close();
   }
@@ -214,14 +475,25 @@ test("player dossier and MCP history show monetary records in dollars", async ()
   try {
     db.init(run, 42, profiles);
     const insert = db.db.prepare("INSERT INTO republic_events(run, value) VALUES (?, ?)");
-    const add = (kind: string, data: object) => insert.run(run, JSON.stringify({ kind, day: 0, audience: ["p0"], data }));
-    add("labor_fill", { wage: 20, quantity: 2 });
+    const add = (kind: string, data: object, audience: Event["audience"] = ["p0"]) =>
+      insert.run(run, JSON.stringify({ kind, day: 0, audience, data }));
+    const accepted = (factory_id: string, tier: number, max_bid: number, owner: string) =>
+      add("action_accepted", { action: { type: "labor_bid", factory_id, tier, max_bid, quantity: 9 } }, [owner]);
+    accepted("first", 1, 0.2, "p0");
+    accepted("second", 1, 0.2, "p1");
+    accepted("third", 1, 0.75, "p2");
+    accepted("fourth", 2, 0.75, "p3");
+    accepted("unfilled", 3, 0.9, "p4");
+    add("labor_fill", { factory: "first", wage: 20, quantity: 2 });
+    add("labor_fill", { factory: "second", wage: 20, quantity: 3 }, ["p1"]);
+    add("labor_fill", { factory: "third", wage: 75, quantity: 1 }, ["p2"]);
+    add("labor_fill", { factory: "fourth", wage: 75, quantity: 4 }, ["p3"]);
     add("market_payout", { gross: 1268, tax: 25 });
     add("market", { budget: 6343, labor: 40, rate: 6.343, hired: 2, sales: [
       { player: "p0", good: "wood", name: "Wood", order: 1, quantity: 2 },
       { player: "p0", good: "panel", name: "Panel", order: 2, quantity: 1 },
       { player: "p1", good: "brick", name: "Brick", order: 2, quantity: 1 },
-    ] });
+    ] }, "public");
     add("transfer", { from: "p0", to: "p1", amount: 150 });
     add("treasury_summary", { outflow: 250, houses: 1 });
     add("treasury_transfer", { amount: 375 });
@@ -236,6 +508,14 @@ test("player dossier and MCP history show monetary records in dollars", async ()
     assert.equal(record("labor_fill").wage, 0.2);
     assert.deepEqual(record("market_payout"), { gross: 12.68, tax: 0.25 });
     const publicMarket = { orders: [{ order: 1, quantity: 2, unitPrice: 6.34 }, { order: 2, quantity: 2, unitPrice: 25.37 }] };
+    const publicLabor = { prices: [
+      { tier: 2, wage: 0.75, quantity: 4 },
+      { tier: 1, wage: 0.75, quantity: 1 },
+      { tier: 1, wage: 0.2, quantity: 5 },
+    ] };
+    assert.deepEqual(snapshot.dossier.laborReport, publicLabor);
+    assert.deepEqual(createSnapshot(db, run, "p9").dossier.laborReport, publicLabor);
+    assert.ok(!createSnapshot(db, run, "p9").records.some(event => event.kind === "labor_fill"));
     assert.deepEqual(record("market"), publicMarket);
     assert.equal(record("transfer").amount, 1.5);
     assert.equal(record("treasury_summary").outflow, 2.5);
@@ -244,7 +524,8 @@ test("player dossier and MCP history show monetary records in dollars", async ()
     assert.equal(record("payment_enforced").amount, 3);
     assert.deepEqual(record("treasury_audit").transfers, [{ amount: 2.25, day: 1 }]);
     assert.deepEqual(record("subpoena_result").result, [{ amount: 6.25 }, { good: "wood", quantity: 2 }]);
-    assert.deepEqual(record("action_accepted").action, { type: "transfer", amount: 1.5 });
+    assert.ok(snapshot.records.some(event => event.kind === "action_accepted" &&
+      JSON.stringify(event.data.action) === JSON.stringify({ type: "transfer", amount: 1.5 })));
     assert.equal(record("tax_rate").rate, 0.1);
     assert.equal(snapshot.dossier.actionReport.find(item => item.kind === "labor_fill")?.data.wage, 0.2);
     assert.equal(db.events(run).find(item => item.kind === "labor_fill")?.data.wage, 20);
@@ -265,6 +546,7 @@ test("player dossier and MCP history show monetary records in dollars", async ()
     const marketId = snapshot.records.find(item => item.kind === "market")!.id;
     assert.deepEqual((await read("get_record", { id: marketId })).data, publicMarket);
     assert.deepEqual((await read("list_history", { filters: { kind: "market" } })).records[0].data, publicMarket);
+    assert.deepEqual((await read("list_history", { filters: { kind: "labor_market" } })).records[0].data, publicLabor);
     assert.equal((await read("list_history", { filters: { kind: "treasury_audit" } })).records[0].data.transfers[0].amount, 2.25);
   } finally {
     await client?.close();
@@ -288,6 +570,9 @@ test("turn snapshots protect player history and the stdio MCP rejects another pl
     assert.equal(snapshotA.dossier.baseGoodsGuidance, snapshotB.dossier.baseGoodsGuidance);
     assert.match(snapshotA.dossier.baseGoodsGuidance, /Wood, Stone, Water, Clay, or Reeds/);
     assert.match(snapshotA.dossier.baseGoodsGuidance, /invent other raw materials/);
+    assert.equal(snapshotA.dossier.citizenMarketGuidance, snapshotB.dossier.citizenMarketGuidance);
+    assert.match(snapshotA.dossier.citizenMarketGuidance, /order²/);
+    assert.match(snapshotA.dossier.citizenMarketGuidance, /\$20 and \$80/);
     assert.deepEqual(snapshotA.dossier.state.goods, []);
     assert.equal(snapshotB.dossier.inbox[0]?.data.text, "a".repeat(495) + "[...]");
     const journal = snapshotA.records.find(record => record.kind === "journal");
@@ -313,6 +598,9 @@ test("turn snapshots protect player history and the stdio MCP rejects another pl
     assert.equal((await clients[1]!.callTool({ name: "list_history", arguments: { limit: 1, cursor: nextCursor } })).isError, true);
     assert.equal((await clients[1]!.callTool({ name: "get_record", arguments: { id: journal.id } })).isError, true);
     assert.equal((await clients[0]!.listTools()).tools.some(tool => tool.name === "get_dossier"), true);
+    const dossier = await clients[0]!.callTool({ name: "get_dossier", arguments: {} });
+    const dossierText = (dossier.content as { text: string }[])[0]!.text;
+    assert.equal(JSON.parse(dossierText).citizenMarketGuidance, snapshotA.dossier.citizenMarketGuidance);
   } finally {
     await Promise.all(clients.map(client => client.close()));
     db.close();
@@ -327,10 +615,9 @@ test("one daily batch carries the first ballot and actions, and bankruptcy still
   try {
     db.init(run, 42, profiles);
     assert.equal(createSnapshot(db, run, "p0").actionHelp.vote, undefined);
-    db.submit(run, 1, "actions", "p0", submission([{ type: "manual_production", name: "Wood" }]));
+    db.submit(run, 1, "actions", "p0", submission([{ type: "build_factory", name: "Wood" }]));
     db.advance(run, true);
     const good = Object.values(db.state(run).goods)[0]!;
-    db.submit(run, 2, "actions", "p0", submission([{ type: "build_factory", good: good.id }]));
     db.advance(run, true);
     const factory = Object.values(db.state(run).factories)[0]!;
     db.submit(run, 3, "actions", "p0", submission([
@@ -341,8 +628,10 @@ test("one daily batch carries the first ballot and actions, and bankruptcy still
     assert.equal(db.state(run).players.p0?.cash, 19700);
     assert.equal(db.events(run).find(event => event.day === 3 && event.kind === "market")?.data.hired, 2);
     const observer = createSnapshot(db, run, "p1");
+    assert.deepEqual(observer.dossier.laborReport, { prices: [{ tier: 1, wage: 1, quantity: 2 }] });
+    assert.deepEqual(observer.records.find(event => event.kind === "labor_market" && event.day === 1)?.data, { prices: [] });
     assert.deepEqual(observer.records.find(event => event.kind === "market" && event.day === 3)?.data,
-      { orders: [{ order: 1, quantity: 2, unitPrice: 50.2 }] });
+      { orders: [{ order: 1, quantity: 2, unitPrice: 51 }] });
     assert.deepEqual(observer.records.find(event => event.kind === "market" && event.day === 1)?.data, { orders: [] });
     assert.ok(!observer.records.some(event => event.kind === "market_payout"));
     db.advance(run, true);

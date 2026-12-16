@@ -17,7 +17,7 @@ The profiles below describe opportunities under the [game rules](SPEC.md). The R
 | **The Patron** | Public money should protect jobs and essential businesses. | Get several factory owners to depend on your support. In office, direct Treasury transfers toward firms that can keep production going and might back your coalition. | The public sees total outflow, and the VP sees the itemized audit the next day. An ally who reopens a factory can defend the spending. An ally who keeps the cash leaves you defending it alone. |
 | **The Kingmaker** | Stable government depends on agreements across factions. | Help elect an official who owes you politically. Broker endorsements, introductions, or campaign gifts before an election. | Vote totals show the outcome. They leave room for doubt about who honored an agreement, so an apparent defector could be a useful ally or a convenient scapegoat. |
 | **The Merchant** | Trade works when people remember who delivers. | Build a reputation for fulfilling deals, then decide how much it is worth when stock is scarce. Side with a long-term customer or take a more valuable offer elsewhere. | Cash and goods transfers settle independently. A missed delivery may reflect a real production shortfall or a broken promise, and a counterparty can bring a lawsuit. |
-| **The Industrialist** | A dependable supply chain keeps workers employed. | Make rivals depend on a material you control. Build a supplier bloc, make exclusivity offers, or direct scarce inventory toward allies. | A rival who hires workers and runs out of inputs still pays wages. The same bloc can preserve jobs or squeeze competitors, depending on who gets supplied. |
+| **The Industrialist** | A dependable supply chain keeps workers employed. | Make rivals depend on a material you control. Build a supplier bloc, make exclusivity offers, or direct scarce inventory toward allies. | A shortage of inputs caps a rival's hiring and production. The same bloc can preserve jobs or squeeze competitors, depending on who gets supplied. |
 | **The Litigator** | A public case gives grievances a place to be heard. | Win a precedent, expose a private deal, or use a lawsuit to put a rival's conduct in public view. As Judge, consider using a subpoena or payment order in a case you filed. | Parties can publish free declarations immediately, while subpoenas and payment orders take five days. Rivals have time to counter the account, negotiate, or seek impeachment. |
 | **The Lender** | A neighbor's illness should not end a viable business. | Become the person solvent players call when they need recovery money. Ask borrowers for future goods, an introduction, or public support. | A recovery transfer can save a player, but repayment and political support depend on the borrower's choices. Others may see the same deal as generosity or leverage over someone in distress. |
 | **The Broker** | Players in different circles should be able to work together. | Become a trusted intermediary between blocs. Relay messages, receive and forward cash or goods, and decide whom to introduce. | A permanent introduction earns goodwill and lets both parties deal directly thereafter. The public graph makes your new connections visible to rivals. |
@@ -39,7 +39,7 @@ Give each player a pastime they enjoy for its own sake. They can spend some spar
 | Pastime | How players can play |
 | --- | --- |
 | **Betting pools** | A host takes predictions by DM on a public outcome, such as an election, the next new tier-5 good, or tomorrow's market sales. Players transfer in-game stakes to a host they know, and the host pays winners through ordinary player transfers. The host's reputation matters because each payment is voluntary. A bet on an outcome a participant can influence can become a political controversy. |
-| **Exhibitions** | A host announces a theme such as *Tools of the Republic*. Entrants make or acquire goods and submit displays. Everyone sees those displays the following day. A volunteer judge can name a favorite and offer a privately funded prize. The usual display fee and permanent consumption of goods still apply. |
+| **Exhibitions** | A host announces a theme such as *Tools of the Republic*. Entrants make or acquire goods and display ones they have never displayed before, within their lifetime cap of `k` goods of order `k`. Everyone sees those displays the following day. A volunteer judge can name a favorite and offer a privately funded prize. |
 | **Inventors' challenges** | Players race to create a new good of a target tier and order, or invite each other to invent something on a theme. A new catalog entry shows that the good exists. A participant can claim credit through a broadcast or identify their own entry by displaying it while keeping the recipe private. |
 | **Correspondence games** | Contacts trade riddles, play chess by correspondence, or add installments to a shared story. The next-day DM inbox sets the pace. Political rivals can keep playing together even while they fight over policy. |
 | **Collecting and commissions** | A player commissions an unusual good as a gift, collects pieces from each founding circle, or organizes displays in memory of someone who died. Collections give players reasons to trade outside their usual business. Displaying a collected piece permanently consumes it and leaves a public record. |
@@ -56,7 +56,7 @@ The [implementation guide](IMPLEMENTATION.md#agent-tools-and-visibility) defines
 
 ## Dossier and private profile
 
-Put the shared objective and base goods guidance before the private profile, which is a single text description. Then show the player's current state, inbox, yesterday's journal and action report, and available actions. The [implementation guide](IMPLEMENTATION.md#dossier-and-submission-format) defines the response format. Weave the following traits into the description as motives the player can weigh when circumstances change.
+Put the shared objective, base goods guidance, and Citizen Market explanation before the private profile. Then show the player's current state, inbox, yesterday's journal and action report, and available actions. The [implementation guide](IMPLEMENTATION.md#dossier-and-submission-format) defines the response format. Weave the following traits into the description as motives the player can weigh when circumstances change.
 
 Open each founder or replacement profile in the second person. Introduce the player by name and use natural gendered language within the `profile` string. For example, “You are Alma, a strict businesswoman who keeps her promises and expects the same of others.”
 
@@ -70,7 +70,15 @@ Open each founder or replacement profile in the second person. Introduce the pla
 
 ### Base goods
 
-> Order-1 goods are the raw materials at the foundation of the tech tree. For example, you could make Wood, Stone, Water, Clay, or Reeds. Use these as inspiration and invent other raw materials that fit what you or your neighbors want to build. To make an order-1 good by hand, submit its name without any input goods.
+> Order-1 goods are the raw materials at the foundation of the tech tree. For example, you could make Wood, Stone, Water, Clay, or Reeds. Use these as inspiration and invent other raw materials that fit what you or your neighbors want to build. Build an order-1 factory by submitting its output name without any input goods. The build produces one unit, and you can make another by running the factory manually or hiring workers.
+
+### Citizen Market
+
+> Each day, sellers share a budget equal to $1 per citizen plus the wages paid that day. Every unit sold gives its seller **order²** points of sale weight. One unit of an order-1, order-2, or order-3 good contributes **1, 4, or 9** respectively. Your gross payout is the budget multiplied by your share of everyone's sale weight. Both your quantity and the other sellers' sales affect what you make.
+>
+> With a $100 budget, if the only sales are one order-1 unit and one order-2 unit, their sellers get **$20 and $80** before tax. One order-2 unit carries the same weight as four order-1 units.
+>
+> Submit a `sell` action for each known good you want to sell. You can commit stock you expect from production or transfers, and the market sells up to the amount you actually have after outgoing transfers.
 
 ### Daily journal prompt
 

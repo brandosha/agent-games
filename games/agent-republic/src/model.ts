@@ -7,9 +7,12 @@ export type Phase = typeof phases[number];
 export const populationRules = {
   2: { minimum: 0, decayStartDay: 5 },
   3: { minimum: 100, decayStartDay: 1 },
+  4: { minimum: 100, decayStartDay: 1 },
+  5: { minimum: 100, decayStartDay: 1 },
+  6: { minimum: 100, decayStartDay: 1 },
 } as const;
 export type RulesVersion = keyof typeof populationRules;
-export const currentRulesVersion: RulesVersion = 3;
+export const currentRulesVersion: RulesVersion = 6;
 const profileIdentity = z.strictObject({
   id: z.string().regex(/^[\w-]{1,60}$/).refine(id => !["treasury", "__proto__", "constructor", "prototype"].includes(id)),
   name: z.string().min(1),
@@ -36,6 +39,7 @@ export function restoreProfile(value: unknown): Profile {
 export type Player = {
   profile: Profile; age: number; cash: number; inventory: Record<string, number>;
   contacts: string[]; status: number; active: boolean; journal: string; illSince?: number;
+  displayedGoods?: string[];
 };
 export type Good = { id: string; name: string; order: number; tier: number; inputs: string[] };
 export type Factory = { id: string; owner: string; good: string; created: number };
@@ -105,7 +109,26 @@ export const actionSchemas = {
   factory_subpoena: z.strictObject({ type: z.literal("factory_subpoena"), case_id: id, target: id }),
 };
 export type ActionType = keyof typeof actionSchemas;
-export type Action = z.infer<(typeof actionSchemas)[ActionType]>;
+const factoryConstructionSchema = z.strictObject({
+  type: z.literal("build_factory"), name: text, inputs: z.array(id).length(2).optional(),
+}).describe("Build a factory and receive its first unit. For an order-1 good, supply its name. For a recipe, supply a name and two distinct input good IDs; construction consumes one of each.");
+const manualFactorySchema = z.strictObject({ type: z.literal("manual_production"), factory_id: id })
+  .describe("Run one of your factories to make one unit without hiring labor. Supply its usual inputs from inventory.");
+export type Action = z.infer<(typeof actionSchemas)[ActionType] | typeof factoryConstructionSchema | typeof manualFactorySchema>;
+export function actionSchemaFor(type: ActionType, version: RulesVersion, election: readonly Office[]) {
+  if (type === "vote") return voteSchema(election);
+  if (type === "build_factory" && version >= 6) return factoryConstructionSchema;
+  if (type === "manual_production" && version >= 6) return manualFactorySchema;
+  if (type === "display" && version >= 4) return actionSchemas.display.extend({ quantity: z.literal(1) })
+    .describe(version >= 6
+      ? "Display one unit of a good you have never displayed before. Your lifetime limit is k distinct goods of order k, including one order-1 good."
+      : "Display one unit of an order-2 or higher good you have never displayed before.");
+  if (type === "labor_bid" && version >= 5) return actionSchemas.labor_bid
+    .describe("Within a tier, higher bids fill first. max_bid is the exact wage in dollars per worker hired. Available labor, cash, and recipe inputs may each limit the fill.");
+  if (type === "labor_bid" && version >= 4) return actionSchemas.labor_bid
+    .describe("Have enough unreserved recipe materials for the full requested output when bidding. Tier-1 production needs no materials.");
+  return actionSchemas[type];
+}
 export const submissionSchema = z.strictObject({ actions: z.array(z.unknown()), journal: z.string() });
 
 export const cents = (dollars: number) => Math.round((dollars + Number.EPSILON * dollars) * 100);

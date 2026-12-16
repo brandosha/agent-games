@@ -1,6 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { cents, connect, nextId, officeOf, populationRules,
-  type Action, type Event, type RulesVersion, type SavedAction, type State } from "./model.js";
+  type Action, type Event, type Good, type RulesVersion, type SavedAction, type State } from "./model.js";
 
 export type Emit = (kind: string, audience: Event["audience"], data: Event["data"], visibleDay?: number) => void;
 export function ensure(condition: unknown, message: string): asserts condition {
@@ -54,7 +54,7 @@ export function delivery(state: State, player: string, action: Extract<Action, {
   if (quantity < action.quantity) emit("warning", [player], { reason: "Partial transfer", requested: action.quantity, quantity });
 }
 
-export function earlyAction(state: State, player: string, action: Action, emit: Emit): boolean {
+export function earlyAction(state: State, player: string, action: Action, key: string, emit: Emit, version: RulesVersion): boolean {
   const owner = state.players[player]!;
   switch (action.type) {
     case "dm":
@@ -85,10 +85,19 @@ export function earlyAction(state: State, player: string, action: Action, emit: 
     case "display": {
       const good = state.goods[action.good];
       ensure(good && (owner.inventory[good.id] ?? 0) >= action.quantity, "Display goods unavailable");
+      if (version >= 4) {
+        if (version < 6) ensure(good.order > 1, "Order-1 goods cannot be displayed");
+        ensure(!owner.displayedGoods?.includes(good.id), "You have already displayed this good");
+      }
+      if (version >= 6) {
+        const used = owner.displayedGoods?.filter(id => state.goods[id]?.order === good.order).length ?? 0;
+        ensure(used < good.order, `Lifetime display limit reached for order ${good.order}`);
+      }
       const score = good.order * action.quantity;
       charge(state, player, 100 * score);
       stock(state, player, good.id, -action.quantity);
       owner.status += score;
+      if (version >= 4) (owner.displayedGoods ??= []).push(good.id);
       emit("display", "public", { player, good: good.id, name: good.name, quantity: action.quantity, score });
       return true;
     }
@@ -99,11 +108,18 @@ export function earlyAction(state: State, player: string, action: Action, emit: 
       emit("recovery", [player], { player });
       return true;
     case "build_factory": {
-      const good = state.goods[action.good];
-      ensure(good && (owner.inventory[good.id] ?? 0) > 0, "A finished output unit is required");
+      const good = "name" in action
+        ? recipe(state, player, action.name, action.inputs, key, "Factory construction requires both distinct input goods")
+        : state.goods[action.good];
+      if ("name" in action) {
+        ensure(good && Number.isSafeInteger((owner.inventory[good.id] ?? 0) + 1), "Invalid output quantity");
+      } else {
+        ensure(good && (owner.inventory[good.id] ?? 0) > 0, "A finished output unit is required");
+      }
       const count = Object.values(state.factories).filter(factory => factory.owner === player).length;
       charge(state, player, 300 * good.order * 4 ** count);
-      stock(state, player, good.id, -1);
+      if ("name" in action) produceOne(state, player, good, emit);
+      else stock(state, player, good.id, -1);
       const id = nextId(state, "factory");
       state.factories[id] = { id, owner: player, good: good.id, created: state.serial };
       emit("factory_built", [player], { factory: id, good: good.id });
@@ -118,26 +134,45 @@ export function publicDeclaration(player: string, action: Extract<Action, { type
     text: shorten(action.text, 1500, player, emit) });
 }
 
-function manual(state: State, player: string, action: Extract<Action, { type: "manual_production" }>, key: string, emit: Emit) {
-  const inputs = (action.inputs ?? []).slice().sort();
+function recipe(state: State, player: string, name: string, submittedInputs: string[] | undefined, key: string, missing: string): Good {
+  const inputs = (submittedInputs ?? []).slice().sort();
   const materials = inputs.map(id => state.goods[id]);
   ensure(inputs.length === 0 || (inputs[0] !== inputs[1] && materials.every(good => good &&
-    (state.players[player]!.inventory[good.id] ?? 0) > 0)), "Manual production requires both distinct input goods");
+    (state.players[player]!.inventory[good.id] ?? 0) > 0)), missing);
   const id = inputs.length
     ? createHmac("sha256", key).update("recipe:" + inputs.join("+")).digest("hex")
-    : createHash("sha256").update("base:" + action.name.normalize("NFC").toLowerCase()).digest("hex");
-  if (!state.goods[id]) {
-    const good = {
-      id, name: action.name, order: inputs.length ? materials.reduce((total, good) => total + good!.order, 0) : 1,
-      tier: inputs.length ? 1 + Math.max(...materials.map(good => good!.tier)) : 1, inputs,
-    };
-    ensure(Number.isSafeInteger(good.order), "Recipe exceeds supported order");
-    state.goods[id] = good;
-    emit("discovery", "public", { good: id, name: good.name, order: good.order, tier: good.tier });
+    : createHash("sha256").update("base:" + name.normalize("NFC").toLowerCase()).digest("hex");
+  const good = state.goods[id] ?? {
+    id, name, order: inputs.length ? materials.reduce((total, good) => total + good!.order, 0) : 1,
+    tier: inputs.length ? 1 + Math.max(...materials.map(good => good!.tier)) : 1, inputs,
+  };
+  ensure(Number.isSafeInteger(good.order), "Recipe exceeds supported order");
+  return good;
+}
+
+function produceOne(state: State, player: string, good: Good, emit: Emit) {
+  if (!state.goods[good.id]) {
+    state.goods[good.id] = good;
+    emit("discovery", "public", { good: good.id, name: good.name, order: good.order, tier: good.tier });
   }
-  for (const input of inputs) stock(state, player, input, -1);
-  stock(state, player, id, 1);
-  emit("production", [player], { player, good: id, quantity: 1 });
+  for (const input of good.inputs) stock(state, player, input, -1);
+  stock(state, player, good.id, 1);
+  emit("production", [player], { player, good: good.id, quantity: 1 });
+}
+
+function manual(state: State, player: string, action: Extract<Action, { type: "manual_production" }>, key: string, emit: Emit) {
+  if ("name" in action) {
+    produceOne(state, player, recipe(state, player, action.name, action.inputs, key,
+      "Manual production requires both distinct input goods"), emit);
+    return;
+  }
+  const factory = state.factories[action.factory_id];
+  ensure(factory?.owner === player, "Manual production must target your own factory");
+  const good = state.goods[factory.good]!;
+  const inventory = state.players[player]!.inventory;
+  ensure(good.inputs.every(id => (inventory[id] ?? 0) > 0), "Manual factory run requires both recipe inputs");
+  ensure(Number.isSafeInteger((inventory[good.id] ?? 0) + 1), "Invalid output quantity");
+  produceOne(state, player, good, emit);
 }
 
 export function resolveMarket(state: State, actions: SavedAction[], key: string, emit: Emit, version: RulesVersion) {
@@ -150,19 +185,68 @@ export function resolveMarket(state: State, actions: SavedAction[], key: string,
   let employable = 0;
   let hired = 0;
   const awarded: typeof bids = [];
+  const materialHolds = new Map<string, Map<string, number>>();
+  const reserveInputs = (bid: (typeof bids)[number], inputs: string[]) => {
+    if (!inputs.length) return;
+    const materials = materialHolds.get(bid.player) ?? new Map<string, number>();
+    for (const id of inputs) materials.set(id, (materials.get(id) ?? 0) + bid.filled);
+    materialHolds.set(bid.player, materials);
+  };
+  const award = (bid: (typeof bids)[number], wage: number) => {
+    const cost = wage * bid.filled;
+    charge(state, bid.player, cost);
+    labor += cost;
+    hired += bid.filled;
+    awarded.push(bid);
+    emit("labor_fill", [bid.player], { factory: bid.action.factory_id, quantity: bid.filled, wage });
+  };
+  const reportShortfall = (bid: (typeof bids)[number]) => {
+    if (bid.filled < bid.action.quantity) {
+      emit("labor_shortfall", [bid.player], { factory: bid.action.factory_id, requested: bid.action.quantity, filled: bid.filled });
+    }
+  };
   for (let tier = top; tier > 0; tier--) {
     const supply = Math.floor(state.population / 2 ** tier);
     const reserve = 10 * 2 ** tier;
     employable += supply;
     let left = supply;
+    const fills = bids.filter(bid => bid.action.tier === tier).sort((a, b) => b.price - a.price);
+    if (version >= 5) {
+      for (const bid of fills) {
+        if (bid.price < reserve) {
+          emit("warning", [bid.player], { factory: bid.action.factory_id, reason: "Bid below reserve" });
+        } else if (left > 0) {
+          const player = state.players[bid.player]!;
+          const inputs = state.goods[state.factories[bid.action.factory_id]!.good]!.inputs;
+          const reserved = materialHolds.get(bid.player);
+          bid.filled = Math.min(left, bid.action.quantity, Math.floor(player.cash / bid.price),
+            ...inputs.map(id => (player.inventory[id] ?? 0) - (reserved?.get(id) ?? 0)));
+          if (bid.filled > 0) {
+            left -= bid.filled;
+            reserveInputs(bid, inputs);
+            award(bid, bid.price);
+          }
+        }
+        reportShortfall(bid);
+      }
+      continue;
+    }
     let demand = 0;
     const holds = new Map<string, number>();
-    const fills = bids.filter(bid => bid.action.tier === tier).sort((a, b) => b.price - a.price);
     const winners: typeof bids = [];
+    const ignoredForMaterials = new Set<(typeof bids)[number]>();
     for (const bid of fills) {
-      const balance = state.players[bid.player]!.cash - (holds.get(bid.player) ?? 0);
+      const player = state.players[bid.player]!;
+      const balance = player.cash - (holds.get(bid.player) ?? 0);
       if (bid.price < reserve || bid.action.quantity * bid.price > balance) {
         emit("warning", [bid.player], { factory: bid.action.factory_id, reason: "Bid below reserve or unaffordable" });
+        continue;
+      }
+      const inputs = version >= 4 ? state.goods[state.factories[bid.action.factory_id]!.good]!.inputs : [];
+      const reserved = materialHolds.get(bid.player);
+      if (inputs.some(id => (player.inventory[id] ?? 0) - (reserved?.get(id) ?? 0) < bid.action.quantity)) {
+        ignoredForMaterials.add(bid);
+        emit("warning", [bid.player], { factory: bid.action.factory_id, reason: "Labor bid ignored: insufficient unreserved recipe materials for the requested quantity" });
         continue;
       }
       demand += bid.action.quantity;
@@ -171,24 +255,18 @@ export function resolveMarket(state: State, actions: SavedAction[], key: string,
       if (bid.filled > 0) {
         holds.set(bid.player, (holds.get(bid.player) ?? 0) + bid.filled * bid.price);
         winners.push(bid);
+        reserveInputs(bid, inputs);
       }
     }
     const wage = demand > supply && winners.length ? winners.at(-1)!.price : reserve;
-    for (const bid of winners) {
-      charge(state, bid.player, wage * bid.filled);
-      labor += wage * bid.filled;
-      hired += bid.filled;
-      awarded.push(bid);
-      emit("labor_fill", [bid.player], { factory: bid.action.factory_id, quantity: bid.filled, wage });
-    }
-    for (const bid of fills) if (bid.filled < bid.action.quantity) {
-      emit("labor_shortfall", [bid.player], { factory: bid.action.factory_id, requested: bid.action.quantity, filled: bid.filled });
-    }
+    for (const bid of winners) award(bid, wage);
+    for (const bid of fills) if (!ignoredForMaterials.has(bid)) reportShortfall(bid);
   }
   for (const bid of bids) if (bid.action.tier > top) emit("warning", [bid.player], { factory: bid.action.factory_id, reason: "This tier has no workers" });
   for (const bid of awarded) {
     const good = state.goods[state.factories[bid.action.factory_id]!.good]!;
-    const quantity = Math.min(bid.filled, ...good.inputs.map(id => state.players[bid.player]!.inventory[id] ?? 0));
+    const quantity = version >= 4 ? bid.filled :
+      Math.min(bid.filled, ...good.inputs.map(id => state.players[bid.player]!.inventory[id] ?? 0));
     for (const input of good.inputs) stock(state, bid.player, input, -quantity);
     if (quantity) stock(state, bid.player, good.id, quantity);
     emit("production", [bid.player], { player: bid.player, good: good.id, quantity });
@@ -235,6 +313,10 @@ export function resolveMarket(state: State, actions: SavedAction[], key: string,
     rate: weight ? budget / Number(weight) / 100 : null });
   const { minimum, decayStartDay } = populationRules[version];
   if (state.day >= decayStartDay) state.population = Math.max(minimum, state.population - Math.floor(unemployed / 10));
+  if (version >= 6) {
+    const unitsSold = sales.reduce((total, sale) => total + sale.quantity, 0);
+    state.population += Math.round(unitsSold / 20);
+  }
   state.population += 2 * state.housing;
   state.housing = 0;
 }
