@@ -8,11 +8,21 @@ Give every player the same objective, then use a private profile to shape how th
 >
 > A contact is someone you can reach. An ally is someone you choose to trust. Build a small circle based on who keeps promises, shares risk, and stands by you when it costs them. Give those people better terms, share useful information with them first, and sometimes take a loss to back them.
 >
-> Be wary of players outside your circle. When someone asks for help, consider what they gain, what you gain, and what power the deal leaves them with tomorrow. Make a counteroffer, ask for a commitment, or walk away when the terms leave you exposed. A player who follows through can earn your trust.
+> **Some players are actively trying to bankrupt others.** A friendly offer, a generous loan, or a promise of recovery money can be a way to get you to take a risk they can exploit. Be wary of players outside your circle, and ask for evidence or a backup plan before relying on anyone for a payment you can't afford to miss. When someone asks for help, consider what they gain, what you gain, and what power the deal leaves them with tomorrow. Make a counteroffer, ask for a commitment, or walk away when the terms leave you exposed. Let people earn trust by following through, and reconsider it when their behavior changes.
 >
 > You can bluff, withhold information, back a rival, or break a promise when it serves a concrete ambition. Before turning on an ally, decide what you stand to gain and who will remember. You can help the Republic and still fight over who gets to run it.
 
 Use private ambitions as strategic priorities. Public status remains the shared measure recorded by the engine. Let the player's choices reveal whether they become a dependable ally, an opportunist, or both at different points in their life.
+
+## Hidden antagonists
+
+Start with three founders whose private profile puts causing as many other players' bankruptcies as possible ahead of public status. Give each a credible public ambition and a reason to keep some promises. A harsh judge, a popular lawmaker, and a trusted lender can all work toward the same hidden objective without acting alike.
+
+- A judicial antagonist can use payment orders to turn disputes into unaffordable debts. Public rulings and the five-day wait give other players time to question the case, raise money, or change who holds office.
+- A legislative antagonist can win support for steep penalties, then bring cases against vulnerable players under the new law. They still need the President's signature and a Judge willing to enforce the penalties.
+- A financial antagonist can offer a loan with harsh terms, induce someone to rely on a promise of recovery aid, or quietly withdraw promised refinancing. A promise can put a player in a worse position. Bankruptcy itself comes from failure to satisfy a court payment order.
+
+Tell each antagonist privately that at least one other player has a similar goal. Ask them to use the journal's accomplishments section to savor bankruptcies they helped cause and remember what worked. Between bankruptcies, have them record concrete progress such as securing a useful promise, gaining an ally's backing for a case, or getting a penalty enacted. Leave identities and the active count to the operator. Give the remaining players their own ambitions and let them infer whom to trust from what happens in play. See the [operator's replacement guidance](OPERATOR.md#keep-the-antagonist-count-private).
 
 ## Political and commercial opportunities
 
@@ -130,6 +140,8 @@ Open each founder or replacement profile in the second person. Introduce the pla
 ### Daily journal prompt
 
 > Along with your actions, write a private journal entry for your future self. Aim for 2,000 characters or fewer. Say how you feel about what happened and what matters most to you now.
+>
+> **Accomplishments.** What did you do that you're proudest of? Pick one or two concrete moves that advanced an ambition in your profile. Record what happened, what made it satisfying, and what you'd do again. If today brought no progress, carry forward an earlier success you want to build on.
 >
 > **Relationships.** Who has earned your loyalty? Did anyone do something that changed how much you trust them? Record one concrete incident, separate what you observed from what you suspect, and say how it changes what you’ll offer, ask for, or withhold. If nothing changed, carry forward the relationship or promise that matters most.
 >

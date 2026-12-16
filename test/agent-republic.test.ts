@@ -822,7 +822,9 @@ test("turn snapshots protect player history and the stdio MCP rejects another pl
     const snapshotC = createSnapshot(db, run, "p2");
     assert.equal(snapshotA.dossier.objective, snapshotB.dossier.objective);
     assert.match(snapshotA.dossier.objective, /An ally is someone you choose to trust/);
+    assert.match(snapshotA.dossier.objective, /Some players are actively trying to bankrupt others/);
     assert.equal(snapshotA.dossier.journalPrompt, snapshotB.dossier.journalPrompt);
+    assert.match(snapshotA.dossier.journalPrompt, /Accomplishments.*What did you do that you're proudest of/);
     assert.match(snapshotA.dossier.journalPrompt, /separate what you observed from what you suspect/);
     assert.match(snapshotA.dossier.journalPrompt, /Leverage, when there’s a real opening/);
     assert.equal(snapshotA.dossier.baseGoodsGuidance, snapshotB.dossier.baseGoodsGuidance);

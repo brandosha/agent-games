@@ -125,6 +125,14 @@ npm run --silent agent-republic -- advance --run valley-01
 
 `replace` installs the newcomer and clears the vacancy. `advance` resumes the interrupted phase. The newcomer first submits actions the next day. A restart while the vacancy is pending still requires the replacement before the game can advance.
 
+### Keep the antagonist count private
+
+The bundled roster starts with three antagonists. Adair uses the courts, Ines pursues punitive legislation, and Cormac uses loans and promises of aid. Their hidden objective is written in their private profiles. Keep a private list of active antagonist IDs for each run. For a custom roster using this setup, start with three as well.
+
+When replacing an eliminated player, count only the surviving antagonists. If fewer than two survive, make the newcomer an antagonist. If four survive, give the newcomer an ordinary profile. With two or three survivors, either kind of profile is valid. Vary your choices so losing an antagonist does not consistently produce another one, and an ordinary player's replacement can introduce a new antagonist. Aim for two to four active antagonists when play resumes.
+
+Give each new antagonist the private goal of bankrupting as many other players as possible, a plausible public ambition, and the knowledge that at least one other player shares that hidden goal. Instruct them to use their journal to remember outcomes they're proud of against that goal, including whom they helped bankrupt and what they did that worked. Leave the other identities and count out of their profile. Keep each founder's and replacement's role assignment private. The engine reads these as ordinary private profiles and relies on the operator to maintain the count.
+
 ## Inspect and replay
 
 ```sh
