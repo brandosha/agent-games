@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { cents, connect, nextId, officeOf, populationRules,
+import { cents, connect, maxFactoryWorkers, nextId, officeOf, populationRules,
   type Action, type Event, type Good, type RulesVersion, type SavedAction, type State } from "./model.js";
 
 export type Emit = (kind: string, audience: Event["audience"], data: Event["data"], visibleDay?: number) => void;
@@ -20,6 +20,9 @@ export function stock(state: State, player: string, good: string, delta: number)
 }
 export function cashSupply(state: State) {
   return Object.values(state.players).reduce((total, player) => total + player.cash, 0);
+}
+function broadcastFee(state: State) {
+  return Math.max(300, Math.round(cashSupply(state) * 0.005));
 }
 function shorten(text: string, limit: number, player: string, emit: Emit) {
   const chars = Array.from(text);
@@ -63,9 +66,23 @@ export function earlyAction(state: State, player: string, action: Action, key: s
       emit("dm", [player, action.to], { from: player, to: action.to, text: shorten(action.text, 500, player, emit) }, state.day + 1);
       return true;
     case "broadcast": {
-      const fee = Math.max(300, Math.round(cashSupply(state) * 0.005));
-      charge(state, player, fee);
+      charge(state, player, broadcastFee(state));
       emit("broadcast", "public", { player, text: shorten(action.text, 1000, player, emit) });
+      return true;
+    }
+    case "create_document": {
+      charge(state, player, Math.round(broadcastFee(state) / 2));
+      const id = nextId(state, "document");
+      (state.documents ??= {})[id] = { id, creator: player, createdDay: state.day, text: action.text, holder: player };
+      emit("document_created", [player], { documentId: id });
+      return true;
+    }
+    case "transfer_document": {
+      ensure(state.players[action.to]?.active && owner.contacts.includes(action.to), "Recipient must be a living social contact");
+      const document = state.documents?.[action.document_id];
+      ensure(document?.holder === player, "You must hold the document to transfer it");
+      document.holder = action.to;
+      emit("document_transfer", [player, action.to], { documentId: document.id, from: player, to: action.to });
       return true;
     }
     case "introduce": {
@@ -117,12 +134,28 @@ export function earlyAction(state: State, player: string, action: Action, key: s
         ensure(good && (owner.inventory[good.id] ?? 0) > 0, "A finished output unit is required");
       }
       const count = Object.values(state.factories).filter(factory => factory.owner === player).length;
-      charge(state, player, 300 * good.order * 4 ** count);
+      const basePrice = version >= 7 ? 300 : 300 * good.order;
+      charge(state, player, basePrice * 4 ** count);
       if ("name" in action) produceOne(state, player, good, emit);
       else stock(state, player, good.id, -1);
       const id = nextId(state, "factory");
       state.factories[id] = { id, owner: player, good: good.id, created: state.serial };
       emit("factory_built", [player], { factory: id, good: good.id });
+      return true;
+    }
+    case "demolish_factory": {
+      const id = action.factory_id;
+      ensure(Object.hasOwn(state.factories, id) && state.factories[id]?.owner === player, "Demolition must target your own factory");
+      delete state.factories[id];
+      state.accepted = state.accepted.filter(({ player: queuedPlayer, action: queued, index }) => {
+        if ((queued.type === "labor_bid" || queued.type === "manual_production") &&
+          "factory_id" in queued && queued.factory_id === id) {
+          emit("warning", [queuedPlayer], { index, action: queued.type, factory: id, reason: "Production canceled because the factory was demolished" });
+          return false;
+        }
+        return true;
+      });
+      emit("factory_demolished", [player], { factory: id });
       return true;
     }
     default: return false;
@@ -219,7 +252,8 @@ export function resolveMarket(state: State, actions: SavedAction[], key: string,
           const player = state.players[bid.player]!;
           const inputs = state.goods[state.factories[bid.action.factory_id]!.good]!.inputs;
           const reserved = materialHolds.get(bid.player);
-          bid.filled = Math.min(left, bid.action.quantity, Math.floor(player.cash / bid.price),
+          const requested = version >= 7 ? Math.min(bid.action.quantity, maxFactoryWorkers) : bid.action.quantity;
+          bid.filled = Math.min(left, requested, Math.floor(player.cash / bid.price),
             ...inputs.map(id => (player.inventory[id] ?? 0) - (reserved?.get(id) ?? 0)));
           if (bid.filled > 0) {
             left -= bid.filled;

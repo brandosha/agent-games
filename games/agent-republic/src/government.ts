@@ -46,6 +46,9 @@ export function eliminate(state: State, id: string, reason: string, emit: Emit) 
   }
   player.contacts = [];
   for (const [factoryId, factory] of Object.entries(state.factories)) if (factory.owner === id) delete state.factories[factoryId];
+  for (const document of Object.values(state.documents ?? {})) {
+    if (document.holder === id) delete state.documents![document.id];
+  }
   const office = officeOf(state, id);
   if (office) vacate(state, office);
   for (const order of state.orders) {

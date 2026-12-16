@@ -24,11 +24,13 @@ Each player's receipt in `collect` includes an operator-only `audit` object. It 
 
 ## Dossier and submission format
 
-Use the exact [shared base prompt](PLAYER_PROFILES.md#base-prompt-and-dossier-tools) for every player. The [profile guide](PLAYER_PROFILES.md#dossier-and-private-profile) defines the objective, profile, and journal language that the dossier supplies.
+Send the exact [shared base prompt](PLAYER_PROFILES.md#base-prompt-and-dossier-tools) followed by the authorized dossier in the first Codex request. Serialize the same ordered dossier used by MCP and the CLI snapshot, with the shared rules for that rules version first, then the run and profile, live data, and exact response schema. The [profile guide](PLAYER_PROFILES.md#dossier-and-private-profile) defines the objective, profile, and journal language. A player can finish without calling any tools.
 
 Each player submits one JSON object per turn. A daily action submission has an ordered `actions` array and a private `journal` string. Accept an empty array when the player takes no actions. Use the array's order as submission order when the game rules require it. A sealed labor bid specifies `factory_id`, `tier`, `quantity`, and `max_bid`. In rules version 5, `max_bid` is the exact wage in dollars per worker hired.
 
 In version 6, `build_factory` takes `name` and, for a compound good, `inputs` with two distinct good IDs. Successful builds produce one unit. `manual_production` takes `factory_id` and uses the owner's registered recipe. Include the input IDs in the owner's factory dossier and keep them out of the public catalog. The factory action formats changed within version 6. Historical replays of version 6 runs that used the earlier formats can diverge.
+
+Version 7 caps each factory's daily hires at 15 across all tiers and prices construction at `$3 × 4^n`. Each player can run one factory manually after hired production, including a factory they bid for that day. The extra unit uses the usual recipe inputs. `demolish_factory` takes an owned `factory_id`, removes it immediately, and cancels any production already queued for it.
 
 On election days, include `vote` in the action schema. It takes a `votes` object whose optional keys are the contested offices (`president`, `vp`, `judge`) and whose values are player IDs. Accept at most one valid `vote` action per player. Keep ballots private, including while a replacement pauses the tick. At the next morning's transition, publish counted totals and seat the winners using the election day's player order for ties. Deliver any reports for the incoming offices after seating the winners.
 
@@ -44,10 +46,12 @@ Use MCP for the agent-facing tools. Each tool reads from the player's authorized
 | --- | --- |
 | `get_dossier()` | The main dossier with identity, objective, private profile, available state, recent reports, and the response schema for the current turn. |
 | `list_history(filters?, cursor?)` | One bounded page of visible records, newest first. Filters can narrow by record type, day range, player, or case. An opaque next cursor continues the same query against the same turn snapshot. |
-| `get_record(id)` | One visible record in full, such as a public case, a market report, or a DM sent to this player. Use the same visibility rules as the history list. |
+| `get_record(id)` | One visible record in full, such as a public case, a market report, a DM, or a document the player currently holds. |
 | `get_action_help(action_type)` | Optional reference for a particular action, with examples, resolution timing, and edge cases. |
 
 The history view includes public records and private records this player is authorized to read, such as their own journal entries or reports already delivered to them. Keep submitted actions, sealed bids, and messages from other players on the current day out of every tool result until the rules make them visible. Return player-authored content with its author and record type as in-world data. The runtime accepts one final response for the current turn. The read tools leave game state untouched.
+
+Version 7 supports `create_document` with `text` and `transfer_document` with `to` and `document_id`. List the currently held IDs in the dossier and include the authorized originals in the private snapshot for `get_record`. Keep document creation payloads out of player-facing history so a former holder cannot retrieve the original through an old action record. Operators retain the submitted actions for inspection and replay.
 
 Project each Citizen Market settlement to public rows with `order`, `quantity`, and average gross `unitPrice` in dollars. Split each seller's settled gross cents across their orders in proportion to sale weight, assigning remaining cents by largest fractional share and then lower order. Aggregate those cents by order and round the average per unit to cents. Apply this projection to both new and historical records. The underlying operator record retains the budget, clearing rate, labor figures, and individual sales.
 
@@ -57,7 +61,7 @@ Apply the same visibility checks to direct record lookups and paginated results.
 
 Player-facing dossier and MCP history amounts use dollars consistently, including market reports, payments, treasury audits, and subpoena results. Convert stored integer cents at the snapshot boundary; action payloads and market rates are already in dollars. Operator records and replay retain their original stored units.
 
-The collector writes a private, prefiltered snapshot per player and gives the MCP process `AGENT_REPUBLIC_PLAYER` and `AGENT_REPUBLIC_SNAPSHOT` via its stdio server configuration. The server checks that the player in the environment matches the snapshot. The snapshot and the two environment values are sufficient to serve every MCP query. The MCP process receives no operator database path or recipe key. The collector launches each turn in a temporary directory and removes the snapshot afterward.
+The collector writes a private, prefiltered snapshot per player and gives the MCP process `AGENT_REPUBLIC_PLAYER` and `AGENT_REPUBLIC_SNAPSHOT` via its stdio server configuration. The server checks that the player in the environment matches the snapshot. The snapshot and the two environment values are sufficient to serve every MCP query. The MCP process receives no operator database path or recipe key. Each collection starts a fresh thread in the same empty, read-only `~/.agent-republic/collector-work` directory and deletes the separate temporary Codex home and snapshot afterward.
 
 For local MCP debugging, generate a snapshot as operator and launch the same stdio server:
 
@@ -81,7 +85,7 @@ Store the current simulation state and its history in the same database. The ope
 - Save each submitted response as received, including the ordered actions, journal, and any malformed or rejected input. Identify it by simulation, day, phase, and player. Keep it after that player dies or is replaced.
 - Record each action's outcome, including its effective payload, settled amount or quantity, errors, and warnings. Keep the original text and the delivered version when a message is truncated. Store completed public and private events so the operator can reconstruct what happened and the engine can answer authorized history queries.
 - Checkpoint the current day and phase, player and game state, pending actions and deliveries, and seeded random state. Commit resolved outcomes and the corresponding checkpoint in one database transaction. On restart, resume from the saved phase with any submissions already received and apply each action at most once. Reuse the private recipe key configured for the simulation.
-- Record the rules version, simulation seed, and original inputs needed for replay, including founder and replacement profiles, daily submissions with any ballots, and explicit closures of action collection. Replay from those inputs without calling the agents again. New runs use rules version 6, with a lifetime display cap of `k` distinct goods per player for order `k`. Count successful display IDs against the order recorded in the goods catalog. Saved versions 2 through 5 retain their display, auction, and population rules for resume and replay. Earlier development runs with a separate ballot phase remain available through `inspect` and `submissions`.
+- Record the rules version, simulation seed, and original inputs needed for replay, including founder and replacement profiles, daily submissions with any ballots, and explicit closures of action collection. Replay from those inputs without calling the agents again. New runs use rules version 7. Count successful display IDs against the order recorded in the goods catalog. Saved versions 2 through 6 continue to use their recorded rules. Earlier development runs with a separate ballot phase remain available through `inspect` and `submissions`.
 
 Operator commands `inspect` and `submissions` expose persisted events and raw submissions. `inspect` accepts `--after` and `--limit` to page through the run. `verify-replay` recomputes state and events in a temporary database and compares them with the saved run.
 

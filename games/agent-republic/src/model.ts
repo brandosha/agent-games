@@ -10,9 +10,11 @@ export const populationRules = {
   4: { minimum: 100, decayStartDay: 1 },
   5: { minimum: 100, decayStartDay: 1 },
   6: { minimum: 100, decayStartDay: 1 },
+  7: { minimum: 100, decayStartDay: 1 },
 } as const;
 export type RulesVersion = keyof typeof populationRules;
-export const currentRulesVersion: RulesVersion = 6;
+export const currentRulesVersion: RulesVersion = 7;
+export const maxFactoryWorkers = 15;
 const profileIdentity = z.strictObject({
   id: z.string().regex(/^[\w-]{1,60}$/).refine(id => !["treasury", "__proto__", "constructor", "prototype"].includes(id)),
   name: z.string().min(1),
@@ -43,6 +45,7 @@ export type Player = {
 };
 export type Good = { id: string; name: string; order: number; tier: number; inputs: string[] };
 export type Factory = { id: string; owner: string; good: string; created: number };
+export type GameDocument = Readonly<{ id: string; creator: string; createdDay: number; text: string }> & { holder: string };
 export type Case = { id: string; filer: string; plaintiffs: string[]; defendants: string[]; claim: string; open: boolean };
 export type CourtOrder = {
   id: string; caseId: string; due: number; kind: "payment" | "ruling" | "transfer_subpoena" | "factory_subpoena";
@@ -57,6 +60,7 @@ export type State = {
   day: number; seed: number; rng: number; population: number; treasury: number; tax: number; phase: Phase;
   players: Record<string, Player>; order: string[]; offices: Partial<Record<Office, string>>;
   election: Office[]; special: Office[]; goods: Record<string, Good>; factories: Record<string, Factory>;
+  documents?: Record<string, GameDocument>;
   cases: Record<string, Case>; orders: CourtOrder[]; bills: Record<string, { text: string; signed: boolean }>;
   motions: Record<string, { target: string; office: Office; proposer: string; official: boolean; day: number; votes: string[] }>;
   serial: number; housing: number; audit: { day: number; recipient: string; amount: number }[];
@@ -80,6 +84,10 @@ export const actionSchemas = {
   vote: voteSchema(),
   dm: z.strictObject({ type: z.literal("dm"), to: id, text }),
   broadcast: z.strictObject({ type: z.literal("broadcast"), text }),
+  create_document: z.strictObject({ type: z.literal("create_document"), text })
+    .describe("Create an immutable private document for half the broadcast fee. Its ID is listed in your next dossier if you still hold it."),
+  transfer_document: z.strictObject({ type: z.literal("transfer_document"), to: id, document_id: id })
+    .describe("Give a document you currently hold to a living social contact. Only the new holder can read it."),
   introduce: z.strictObject({ type: z.literal("introduce"), first: id, second: id }),
   transfer: z.strictObject({
     type: z.literal("transfer"), to: id, amount: cash.optional(),
@@ -88,6 +96,8 @@ export const actionSchemas = {
   display: z.strictObject({ type: z.literal("display"), good: id, quantity: qty }),
   recover: z.strictObject({ type: z.literal("recover") }),
   build_factory: z.strictObject({ type: z.literal("build_factory"), good: id }),
+  demolish_factory: z.strictObject({ type: z.literal("demolish_factory"), factory_id: id })
+    .describe("Permanently remove one of your factories immediately, without a fee or salvage. Any production queued for it today is canceled."),
   manual_production: z.strictObject({ type: z.literal("manual_production"), name: text, inputs: z.array(id).length(2).optional() }),
   labor_bid: z.strictObject({ type: z.literal("labor_bid"), factory_id: id, tier: qty, quantity: qty, max_bid: cash }),
   sell: z.strictObject({ type: z.literal("sell"), good: id, quantity: qty }),
@@ -109,6 +119,9 @@ export const actionSchemas = {
   factory_subpoena: z.strictObject({ type: z.literal("factory_subpoena"), case_id: id, target: id }),
 };
 export type ActionType = keyof typeof actionSchemas;
+export function actionInRulesVersion(type: ActionType, version: RulesVersion) {
+  return version >= 7 || (type !== "demolish_factory" && type !== "create_document" && type !== "transfer_document");
+}
 const factoryConstructionSchema = z.strictObject({
   type: z.literal("build_factory"), name: text, inputs: z.array(id).length(2).optional(),
 }).describe("Build a factory and receive its first unit. For an order-1 good, supply its name. For a recipe, supply a name and two distinct input good IDs; construction consumes one of each.");
@@ -118,13 +131,16 @@ export type Action = z.infer<(typeof actionSchemas)[ActionType] | typeof factory
 export function actionSchemaFor(type: ActionType, version: RulesVersion, election: readonly Office[]) {
   if (type === "vote") return voteSchema(election);
   if (type === "build_factory" && version >= 6) return factoryConstructionSchema;
-  if (type === "manual_production" && version >= 6) return manualFactorySchema;
+  if (type === "manual_production" && version >= 6) return version >= 7
+    ? manualFactorySchema.describe("Run one owned factory manually per day, even if that factory also bids for labor. The extra unit uses the usual recipe inputs and costs no wages.")
+    : manualFactorySchema;
   if (type === "display" && version >= 4) return actionSchemas.display.extend({ quantity: z.literal(1) })
     .describe(version >= 6
       ? "Display one unit of a good you have never displayed before. Your lifetime limit is k distinct goods of order k, including one order-1 good."
       : "Display one unit of an order-2 or higher good you have never displayed before.");
   if (type === "labor_bid" && version >= 5) return actionSchemas.labor_bid
-    .describe("Within a tier, higher bids fill first. max_bid is the exact wage in dollars per worker hired. Available labor, cash, and recipe inputs may each limit the fill.");
+    .describe("Within a tier, higher bids fill first. max_bid is the exact wage in dollars per worker hired. Available labor, cash, and recipe inputs may each limit the fill." +
+      (version >= 7 ? ` Each factory can hire at most ${maxFactoryWorkers} workers per day.` : ""));
   if (type === "labor_bid" && version >= 4) return actionSchemas.labor_bid
     .describe("Have enough unreserved recipe materials for the full requested output when bidding. Tier-1 production needs no materials.");
   return actionSchemas[type];

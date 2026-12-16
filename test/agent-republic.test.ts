@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,7 +49,7 @@ test("factory construction discovers recipes, produces the first unit, and prote
     const panel = Object.values(afterBuild.goods).find(good => good.name === "Panel")!.id;
     const panelFactory = Object.values(afterBuild.factories).find(factory => factory.good === panel)!.id;
     assert.deepEqual(afterBuild.players.p0!.inventory, { [wood]: 1, [panel]: 1 });
-    assert.equal(afterBuild.players.p0!.cash, 7300);
+    assert.equal(afterBuild.players.p0!.cash, 8500);
     assert.equal(Object.keys(afterBuild.factories).length, 3);
     const builderDossier = createSnapshot(db, run, "p0").dossier;
     assert.deepEqual(builderDossier.state.factories.find(factory => factory.id === panelFactory),
@@ -78,20 +78,146 @@ test("new runs apply day-one decay with a floor of 100 before adding housing", (
   const db = new Store(":memory:");
   try {
     const { rulesVersion } = db.init(run, 42, profiles);
-    assert.equal(rulesVersion, 6);
+    assert.equal(rulesVersion, 7);
     assert.deepEqual(createSnapshot(db, run, "p0").dossier.state.populationPolicy, { minimum: 100, decayStartDay: 1 });
     const aboveFloor = db.state(run);
     aboveFloor.population = 120;
-    resolveMarket(aboveFloor, [], "fixture", () => {}, 6);
+    resolveMarket(aboveFloor, [], "fixture", () => {}, 7);
     assert.equal(aboveFloor.population, 109);
 
     const withHousing = db.state(run);
     withHousing.population = 108;
     withHousing.housing = 2;
-    resolveMarket(withHousing, [], "fixture", () => {}, 6);
+    resolveMarket(withHousing, [], "fixture", () => {}, 7);
     assert.equal(withHousing.population, 104);
     assert.equal(db.advance(run, true).population, 100);
     assert.equal(db.verifyReplay(run).matched, true);
+  } finally {
+    db.close();
+  }
+});
+
+test("a document's original follows its holder and stays out of the former holder's history", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "republic-documents-"));
+  const db = new Store(":memory:");
+  const clients: Client[] = [];
+  try {
+    db.init(run, 42, profiles);
+    const text = "I can supply timber for the workshop next week.";
+    const recipient = db.state(run).players.p0!.contacts[0]!;
+    assert.ok(!db.state(run).players.p0!.contacts.includes("p9"));
+    db.submit(run, 1, "actions", "p0", submission([{ type: "create_document", text }]));
+    db.advance(run, true);
+    const original = { id: "document-1", creator: "p0", createdDay: 1, text };
+    assert.equal(db.state(run).players.p0!.cash, 9750);
+    assert.equal(db.state(run).treasury, 0);
+    assert.deepEqual(createSnapshot(db, run, "p0").documents, [original]);
+    const transfer = (to: string) => ({ type: "transfer_document", to, document_id: original.id });
+    db.submit(run, 2, "actions", "p0", submission([transfer("p9"), transfer(recipient), transfer(recipient)]));
+    db.advance(run, true);
+
+    const former = createSnapshot(db, run, "p0");
+    const holder = createSnapshot(db, run, recipient);
+    assert.equal(former.dossier.actionReport.filter(event => event.kind === "action_error").length, 2);
+    assert.deepEqual(former.dossier.state.documentIds, []);
+    assert.deepEqual(holder.dossier.state.documentIds, [original.id]);
+    assert.ok(!JSON.stringify(former).includes(text));
+    assert.ok(!JSON.stringify(holder.dossier).includes(text));
+    assert.ok(!JSON.stringify(createSnapshot(db, run, "p9")).includes(original.id));
+
+    for (const snapshot of [former, holder]) {
+      const file = join(dir, snapshot.player + ".json");
+      writeFileSync(file, JSON.stringify(snapshot));
+      const client = new Client({ name: "republic-documents", version: "1" });
+      clients.push(client);
+      await client.connect(new StdioClientTransport({
+        command: process.execPath,
+        args: [fileURLToPath(new URL("../games/agent-republic/src/mcp.js", import.meta.url))],
+        env: { AGENT_REPUBLIC_PLAYER: snapshot.player, AGENT_REPUBLIC_SNAPSHOT: file },
+      }));
+    }
+    const request = { name: "get_record", arguments: { id: original.id } };
+    assert.equal((await clients[0]!.callTool(request)).isError, true);
+    const result = await clients[1]!.callTool(request);
+    assert.deepEqual(JSON.parse((result.content as { text: string }[])[0]!.text), original);
+    assert.ok(db.verifyReplay(run).matched);
+  } finally {
+    await Promise.all(clients.map(client => client.close()));
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("demolition cancels queued production and immediately reduces the cost of the next build", () => {
+  const db = new Store(":memory:");
+  try {
+    db.init(run, 42, profiles);
+    db.submit(run, 1, "actions", "p0", submission([
+      { type: "build_factory", name: "Wood" }, { type: "build_factory", name: "Stone" },
+    ]));
+    db.advance(run, true);
+    const [wood, stone] = Object.values(db.state(run).factories);
+    const demolition = (factory_id: string) => ({ type: "demolish_factory", factory_id });
+    db.submit(run, 2, "actions", "p0", submission([
+      { type: "labor_bid", factory_id: wood!.id, tier: 1, quantity: 15, max_bid: 1 },
+      { type: "manual_production", factory_id: wood!.id },
+      demolition(wood!.id), demolition(wood!.id), { type: "build_factory", name: "Clay" },
+    ]));
+    db.submit(run, 2, "actions", "p1", submission([demolition(stone!.id)]));
+    db.advance(run, true);
+    const state = db.state(run);
+    assert.equal(state.factories[wood!.id], undefined);
+    assert.equal(state.factories[stone!.id]?.owner, "p0");
+    assert.equal(state.players.p0!.inventory[wood!.good], 1);
+    assert.equal(state.players.p0!.cash, 7300);
+    assert.equal(Object.keys(state.factories).length, 2);
+    const snapshot = createSnapshot(db, run, "p0");
+    assert.ok(snapshot.actionHelp.demolish_factory);
+    assert.equal(snapshot.dossier.actionReport.filter(event => event.kind === "warning" && event.data.factory === wood!.id).length, 2);
+    assert.ok(snapshot.dossier.actionReport.some(event => event.kind === "factory_demolished" && event.data.factory === wood!.id));
+    assert.ok(!db.events(run).some(event => event.kind === "labor_fill"));
+    assert.ok(db.verifyReplay(run).matched);
+  } finally {
+    db.close();
+  }
+});
+
+test("version 7 caps each factory at 15 workers and allows an extra manual unit at the same factory", () => {
+  const db = new Store(":memory:");
+  try {
+    for (const version of [6, 7] as const) {
+      const fixture = `factory-rules-${version}`;
+      db.init(fixture, 42, profiles, undefined, version);
+      const state = db.state(fixture);
+      state.goods = {
+        wood: { id: "wood", name: "Wood", order: 1, tier: 1, inputs: [] },
+        stone: { id: "stone", name: "Stone", order: 1, tier: 1, inputs: [] },
+        panel: { id: "panel", name: "Panel", order: 2, tier: 2, inputs: ["wood", "stone"] },
+      };
+      state.factories = {
+        sawmill: { id: "sawmill", owner: "p0", good: "wood", created: 1 },
+        workshop: { id: "workshop", owner: "p0", good: "panel", created: 2 },
+        rival: { id: "rival", owner: "p1", good: "panel", created: 3 },
+      };
+      state.players.p0!.inventory = { wood: 25, stone: 25 };
+      state.players.p1!.inventory = { wood: 25, stone: 25 };
+      db.db.prepare("UPDATE republic_runs SET state = ? WHERE id = ?").run(JSON.stringify(state), fixture);
+      const bid = (factory_id: string, tier: number, max_bid: number) => ({ type: "labor_bid", factory_id, tier, max_bid, quantity: 50 });
+      db.submit(fixture, 1, "actions", "p0", submission([
+        bid("workshop", 2, 0.5), bid("sawmill", 1, 0.3),
+        { type: "manual_production", factory_id: "workshop" },
+        { type: "manual_production", factory_id: "sawmill" },
+      ]));
+      db.submit(fixture, 1, "actions", "p1", submission([bid("rival", 2, 0.4)]));
+      db.advance(fixture, true);
+      const fills = db.events(fixture).filter(event => event.kind === "labor_fill").map(event => event.data.quantity);
+      const results = db.state(fixture);
+      assert.deepEqual(fills, version === 7 ? [15, 10, 15] : [25, 50]);
+      assert.deepEqual(results.players.p0!.inventory, version === 7 ? { wood: 24, stone: 9, panel: 16 } : { wood: 50, panel: 25 });
+      assert.equal(results.players.p0!.cash, version === 7 ? 8800 : 7250);
+      const report = createSnapshot(db, fixture, "p0").dossier.actionReport;
+      assert.equal(report.filter(event => event.kind === "action_error").length, version === 7 ? 1 : 2);
+    }
   } finally {
     db.close();
   }
@@ -308,6 +434,10 @@ test("saved version 2 runs keep their population rules on advance and replay", (
     const snapshot = createSnapshot(db, run, "p0");
     assert.deepEqual(snapshot.dossier.state.populationPolicy, { minimum: 0, decayStartDay: 5 });
     assert.match(snapshot.rules, /This saved run begins unemployment decay on day 5 with a population floor of 0/);
+    assert.match(snapshot.dossier.factoryLaborGuidance, /Submit the output good ID and spend one finished unit/);
+    assert.match(snapshot.dossier.factoryLaborGuidance, /The tier pays one wage/);
+    assert.match(snapshot.dossier.populationGuidance, /Starting on day 5/);
+    assert.doesNotMatch(snapshot.dossier.populationGuidance, /Citizen Market sales add/);
     for (let day = 1; day <= 4; day++) assert.equal(db.advance(run, true).population, 100);
     assert.equal(db.advance(run, true).population, 91);
     assert.equal(db.verifyReplay(run).matched, true);
@@ -364,8 +494,15 @@ assert.equal(snapshot.player, player);
 assert.equal(typeof snapshot.dossier.profile, 'string');
 assert.equal(Object.hasOwn(snapshot, 'recipeKey'), false);
 assert.equal(process.env.AGENT_REPUBLIC_DB, undefined);
-process.stdin.resume();
+let prompt = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', chunk => prompt += chunk);
 process.stdin.on('end', () => {
+  assert.deepEqual(JSON.parse(prompt.slice(prompt.indexOf(String.fromCharCode(10, 10) + '{') + 2)), snapshot.dossier);
+  assert.equal(args.includes('resume'), false);
+  fs.writeFileSync(require('node:path').join(process.env.HOME, 'capture-' + player), JSON.stringify({
+    prompt, cwd: args[args.indexOf('--cd') + 1], codexHome: process.env.CODEX_HOME,
+  }));
   const write = value => console.log(JSON.stringify(value));
   write({type:'thread.started',thread_id:'audit-thread'});
   write({type:'item.started',item:{id:'thought',type:'reasoning',text:'Considering'}});
@@ -387,7 +524,7 @@ process.stdin.on('end', () => {
     db.init(run, 42, profiles);
     const cli = fileURLToPath(new URL("../games/agent-republic/src/cli.js", import.meta.url));
     const collect = (player: string) => spawnSync(process.execPath, [cli, "collect", "--db", path, "--run", run, "--player", player], {
-      encoding: "utf8", env: { ...process.env, AGENT_REPUBLIC_CODEX_BIN: executable },
+      encoding: "utf8", env: { ...process.env, HOME: dir, AGENT_REPUBLIC_CODEX_BIN: executable },
     });
     const success = collect("p0");
     assert.equal(success.status, 0, success.stderr || success.stdout);
@@ -408,6 +545,14 @@ process.stdin.on('end', () => {
     assert.equal(failure.audit.toolCalls[0].status, "in_progress");
     assert.deepEqual(failure.audit.toolCalls[0].arguments, { limit: 2 });
     assert.equal(failure.audit.reasoningSummaries.length, 1);
+    const captures = ["p0", "p1"].map(player => JSON.parse(readFileSync(join(dir, `capture-${player}`), "utf8")));
+    const [first, second] = captures;
+    assert.equal(first.cwd, join(dir, ".agent-republic", "collector-work"));
+    assert.equal(second.cwd, first.cwd);
+    assert.notEqual(first.codexHome, second.codexHome);
+    assert.equal(first.prompt.split('  "profile":')[0], second.prompt.split('  "profile":')[0]);
+    assert.ok(first.prompt.indexOf('"governmentGuidance"') < first.prompt.indexOf('"profile"'));
+    assert.ok(first.prompt.indexOf('"profile"') < first.prompt.indexOf('"identity"'));
     const records = db.inspectSubmissions(run, 1, "actions");
     assert.equal(records.length, 1);
     assert.equal(records[0]?.source, "codex:gpt-6-luna");
@@ -443,7 +588,6 @@ process.stdin.on('end', () => {
     const write = value => console.log(JSON.stringify(value));
     write({type:'thread.started',thread_id:player});
     if (player === 'p0') { write({type:'turn.failed',error:{message:'Fixture failure'}}); return; }
-    write({type:'item.completed',item:{id:'dossier',type:'mcp_tool_call',server:'agent_republic',tool:'get_dossier',status:'completed',arguments:{}}});
     write({type:'item.completed',item:{id:'answer',type:'agent_message',text:JSON.stringify({actions:[],journal:'Ready'})}});
     write({type:'turn.completed',usage:{input_tokens:1,output_tokens:1,cached_input_tokens:0}});
   }, 20);
@@ -453,13 +597,14 @@ process.stdin.on('end', () => {
     const outstanding = db.status(run).outstanding;
     const cli = fileURLToPath(new URL("../games/agent-republic/src/cli.js", import.meta.url));
     const result = spawnSync(process.execPath, [cli, "collect", "--db", path, "--run", run], {
-      encoding: "utf8", env: { ...process.env, AGENT_REPUBLIC_CODEX_BIN: executable }, timeout: 15000,
+      encoding: "utf8", env: { ...process.env, HOME: dir, AGENT_REPUBLIC_CODEX_BIN: executable }, timeout: 15000,
     });
     assert.equal(result.status, 1, result.stderr || result.stdout);
     const { receipts } = JSON.parse(result.stdout);
     assert.deepEqual(receipts.map((receipt: { player: string }) => receipt.player), outstanding);
     assert.equal(receipts.find((receipt: { player: string }) => receipt.player === "p0").error, "Fixture failure");
     assert.equal(receipts.filter((receipt: { valid?: boolean }) => receipt.valid).length, 9);
+    assert.deepEqual(receipts.find((receipt: { player: string }) => receipt.player === "p1").audit.toolCalls, []);
     assert.deepEqual(db.status(run).outstanding, ["p0"]);
     assert.equal(db.inspectSubmissions(run, 1, "actions").length, 9);
   } finally {
@@ -638,7 +783,12 @@ test("one daily batch carries the first ballot and actions, and bankruptcy still
     assert.deepEqual(db.status(run).electionOffices, ["president", "vp", "judge"]);
     assert.equal(db.status(run).phase, "actions");
     assert.deepEqual(db.status(run).offices, {});
-    assert.ok(createSnapshot(db, run, "p0").actionHelp.vote);
+    const electionSnapshot = createSnapshot(db, run, "p0");
+    assert.ok(electionSnapshot.actionHelp.vote);
+    assert.deepEqual(Object.keys(electionSnapshot.dossier).at(-1), "responseSchema");
+    assert.ok(electionSnapshot.dossier.responseSchema.properties.actions.items.anyOf.includes(electionSnapshot.actionHelp.vote));
+    assert.match(electionSnapshot.dossier.populationGuidance, /round\(total units sold \/ 20\)/);
+    assert.deepEqual(electionSnapshot.dossier.factoryLaborGuidance, observer.dossier.factoryLaborGuidance);
     assert.throws(() => db.submit(run, 5, "election", "p0", "{}"), /actions phase/);
     const ballot = { type: "vote", votes: { president: "p0", vp: "p1", judge: "p2" } };
     for (const profile of profiles) {

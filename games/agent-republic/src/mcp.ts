@@ -9,8 +9,10 @@ import type { ActionType } from "./model.js";
 const helpSections: Record<ActionType, string> = {
   vote: "Elections",
   dm: "Communication and social contacts", broadcast: "Communication and social contacts",
+  create_document: "Documents", transfer_document: "Documents",
   introduce: "Communication and social contacts", transfer: "Simulation model",
   display: "Displays and status", recover: "Aging and illness", build_factory: "Factory construction",
+  demolish_factory: "Factory demolition",
   manual_production: "Manual production", labor_bid: "3. Tiered labor auction", sell: "5. Citizen Market",
   file_case: "Court timing and subpoenas", declare: "Court timing and subpoenas",
   treasury_transfer: "2. Government and court resolution", build_housing: "2. Government and court resolution",
@@ -35,10 +37,10 @@ export function createPlayerMcp(snapshot: Snapshot, player: string): McpServer {
   const sign = (value: string) => createHmac("sha256", key).update(value).digest("base64url");
   server.registerTool("get_dossier", { description: "Read your private dossier and response schema for this turn", annotations: readOnly },
     () => result(snapshot.dossier));
-  server.registerTool("get_record", { description: "Read one visible record or the rules record", annotations: readOnly,
+  server.registerTool("get_record", { description: "Read a visible record, a document you hold, or the rules record", annotations: readOnly,
     inputSchema: { id: z.string() } }, ({ id }) => {
     if (id === "rules") return result({ id, text: snapshot.rules });
-    const record = snapshot.records.find(item => item.id === id);
+    const record = snapshot.documents?.find(item => item.id === id) ?? snapshot.records.find(item => item.id === id);
     return record ? result(record) : error("Record unavailable");
   });
   server.registerTool("get_action_help", { description: "Get the schema and game rules for an available action", annotations: readOnly,

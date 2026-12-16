@@ -61,6 +61,8 @@ npm run --silent agent-republic -- collect --run valley-01 > "$run_dir/collectio
 
 `gpt-6-luna` is the default when `--model` is omitted. Omit `--player` to collect concurrently from all outstanding players in the current phase. A live turn requires working Codex authentication, network access, and access to the chosen model. A collector failure leaves that player's slot outstanding without stopping the other players. Check `status` and either retry collection or submit JSON manually.
 
+Each fresh thread receives the authorized dossier in its first prompt. MCP is available for optional lookups. The collector reuses an empty working directory at `~/.agent-republic/collector-work` and keeps each turn's private files in a separate temporary directory.
+
 The output is one JSON object with the run, day, phase, model, and a receipt for each attempted player. A successful receipt includes the submission ID and `valid`. When Codex emits audit events, the receipt includes its reasoning summaries, tool calls and arguments, errors, thread ID, and usage. `expected: false` flags activity outside the configured Agent Republic MCP tools. Save stdout to keep the audit. Treat audit files as private operator data.
 
 ### Submit JSON manually

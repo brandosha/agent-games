@@ -1,4 +1,4 @@
-import { actionSchemaFor, actionSchemas, activeIds, officeOf, offices, random, shuffle, submissionSchema,
+import { actionInRulesVersion, actionSchemaFor, actionSchemas, activeIds, officeOf, offices, random, shuffle, submissionSchema,
   type Action, type ActionType, type Event, type RulesVersion, type SavedAction, type State } from "./model.js";
 import { earlyAction, ensure, resolveMarket, type Emit } from "./economy.js";
 import { authorized, deliverReports, eliminate, government, payDueOrders, phaseOneCourt, resolveElection } from "./government.js";
@@ -23,6 +23,9 @@ function actionLimit(state: State, player: string, action: Action): string | und
     case "ratify_impeachment": return officeOf(state, player) ? action.type : `ratify:${action.motion_id}`;
     case "propose_impeachment": return officeOf(state, player) ? action.type : undefined;
     case "build_factory":
+    case "demolish_factory":
+    case "create_document":
+    case "transfer_document":
     case "transfer":
     case "sell": return undefined;
     default: return action.type;
@@ -33,7 +36,9 @@ function validateAction(state: State, player: string, value: unknown, version: R
   ensure(value && typeof value === "object" && "type" in value && typeof value.type === "string" &&
     Object.hasOwn(actionSchemas, value.type), "Unknown or missing action type");
   if (value.type === "vote") ensure(state.election.length, "No election is scheduled today");
-  const schema = actionSchemaFor(value.type as ActionType, version, state.election);
+  const type = value.type as ActionType;
+  ensure(actionInRulesVersion(type, version), "Action is unavailable in this rules version");
+  const schema = actionSchemaFor(type, version, state.election);
   const result = schema.safeParse(value);
   ensure(result.success, result.error?.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`).join("; ") ?? "Invalid action");
   const action = result.data;
@@ -80,7 +85,7 @@ function collectActions(state: State, submissions: Submission[], key: string, em
         action = validateAction(state, player, value, version);
         const limit = actionLimit(state, player, action);
         ensure(!limit || !used.has(limit), "Daily action allowance already used");
-        if (action.type === "manual_production" || action.type === "labor_bid") {
+        if (version < 7 && (action.type === "manual_production" || action.type === "labor_bid")) {
           ensure(!mode || mode === action.type, "Manual production and factory bids cannot share a day");
           mode = action.type;
         }

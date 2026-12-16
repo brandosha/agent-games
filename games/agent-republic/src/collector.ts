@@ -1,5 +1,5 @@
 import { Codex, type Thread, type ThreadItem, type Usage } from "@openai/codex-sdk";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,13 +49,13 @@ export class CollectionError extends Error {
   }
 }
 
-async function auditedTurn(thread: Thread) {
+async function auditedTurn(thread: Thread, prompt: string) {
   const audit: TurnAudit = { threadId: null, usage: null, reasoningSummaries: [], toolCalls: [], diagnostics: [] };
   const items = new Map<string, ThreadItem>();
   let response: string | undefined;
   let finished = false;
   try {
-    const { events } = await thread.runStreamed(bootstrapPrompt(), { signal: AbortSignal.timeout(120_000) });
+    const { events } = await thread.runStreamed(prompt, { signal: AbortSignal.timeout(120_000) });
     for await (const event of events) {
       switch (event.type) {
         case "thread.started": audit.threadId = event.thread_id; break;
@@ -75,8 +75,6 @@ async function auditedTurn(thread: Thread) {
       }
     }
     ensure(finished && response !== undefined, audit.diagnostics.at(-1) ?? "Codex did not return a completed submission");
-    ensure([...items.values()].some(item => item.type === "mcp_tool_call" && item.server === "agent_republic" &&
-      item.tool === "get_dossier" && item.status === "completed" && !item.error), "Agent did not read its dossier");
     return { response, audit };
   } catch (error) {
     throw new CollectionError(error, audit);
@@ -94,13 +92,14 @@ async function auditedTurn(thread: Thread) {
 
 export async function collectPlayer(store: Store, run: string, player: string, model = firstTestModel) {
   const snapshot = createSnapshot(store, run, player);
+  const cwd = join(homedir(), ".agent-republic", "collector-work");
+  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  ensure(readdirSync(cwd).length === 0, "Agent Republic collector working directory must be empty");
   const dir = mkdtempSync(join(tmpdir(), "agent-republic-turn-"));
   try {
     const snapshotPath = join(dir, "dossier.json");
     const codexHome = join(dir, "codex");
-    const cwd = join(dir, "work");
     mkdirSync(codexHome, { mode: 0o700 });
-    mkdirSync(cwd, { mode: 0o700 });
     writeFileSync(snapshotPath, JSON.stringify(snapshot), { mode: 0o600 });
     const authPath = join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json");
     if (!process.env.CODEX_API_KEY && !process.env.OPENAI_API_KEY && existsSync(authPath)) {
@@ -130,7 +129,8 @@ export async function collectPlayer(store: Store, run: string, player: string, m
       model, workingDirectory: cwd, skipGitRepoCheck: true, sandboxMode: "read-only",
       approvalPolicy: "never", networkAccessEnabled: false, webSearchMode: "disabled",
     });
-    const { response, audit } = await auditedTurn(thread);
+    const prompt = `${bootstrapPrompt()}\n\n${JSON.stringify(snapshot.dossier, null, 2)}`;
+    const { response, audit } = await auditedTurn(thread, prompt);
     try {
       return { ...store.submit(run, snapshot.day, snapshot.phase, player, response, `codex:${model}`), audit };
     } catch (error) {

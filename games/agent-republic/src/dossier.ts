@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { actionSchemaFor, actionSchemas, currentRulesVersion, officeOf, populationRules, type ActionType } from "./model.js";
+import { actionInRulesVersion, actionSchemaFor, actionSchemas, currentRulesVersion, maxFactoryWorkers, officeOf, populationRules, type ActionType } from "./model.js";
 import { availableActions } from "./government.js";
 import { ensure } from "./economy.js";
 import type { RecordEvent, Store } from "./store.js";
@@ -84,13 +84,15 @@ function playerRecord({ audience: _audience, ...event }: RecordEvent): Omit<Reco
 
 type LaborPrice = { tier: number; wage: number; quantity: number };
 
-function playerRecords(events: RecordEvent[], day: number, player: string) {
+function playerRecords(events: RecordEvent[], day: number, player: string, heldDocumentIds: Set<string>) {
   const records: ReturnType<typeof playerRecord>[] = [];
   const bidTiers = new Map<string, number>();
   const laborPrices = new Map<string, LaborPrice>();
   for (const event of events) {
     if ((event.visibleDay ?? event.day) > day) continue;
     if (event.kind === "action_accepted") {
+      // Keep original document submissions for operators only. The live record follows the holder.
+      if ((event.data.action as { type?: string } | undefined)?.type === "create_document") continue;
       const bid = actionSchemas.labor_bid.safeParse(event.data.action);
       if (bid.success) bidTiers.set(bid.data.factory_id, bid.data.tier);
     } else if (event.kind === "labor_fill") {
@@ -103,6 +105,7 @@ function playerRecords(events: RecordEvent[], day: number, player: string) {
         laborPrices.set(key, row);
       }
     }
+    if (event.kind === "document_created" && !heldDocumentIds.has(String(event.data.documentId))) continue;
     if (event.audience === "public" || event.audience.includes(player)) records.push(playerRecord(event));
     if (event.kind === "market" && event.audience === "public") {
       // A settled market marks the end of the day's auction, including days with no hires.
@@ -126,13 +129,19 @@ export function createSnapshot(store: Store, run: string, player: string) {
   const olderLaborRules = version >= 5 ? "" : ` Bidders must be able to pay their bid for the full requested quantity. Each tier pays a uniform wage, set to the lowest winning bid if eligible demand exceeds labor supply and to the reserve otherwise. ${version === 4
     ? "Labor bids also require unreserved recipe inputs for the full requested quantity."
     : "Wages are due even if production runs short of materials."}`;
-  const rules = version === currentRulesVersion ? spec :
-    `> This saved run begins unemployment decay on day ${populationPolicy.decayStartDay} with a population floor of ${populationPolicy.minimum}. Housing is the source of population growth. ${olderDisplayRules}${olderLaborRules} To produce by hand, submit a name and, for a compound good, two distinct inputs to consume. To build a factory, submit its output good ID and spend one finished unit plus the construction fee. These rules apply to this saved run.\n\n${spec}`;
+  const olderFactoryRules = "Construction costs $3 × output order × 4^n. Factory demolition and documents are unavailable. Factories have no hiring cap. Choose either manual production or labor bids each day.";
+  const rules = version === currentRulesVersion ? spec : version === 6
+    ? `> Rules for this saved run. ${olderFactoryRules}\n\n${spec}`
+    : `> This saved run begins unemployment decay on day ${populationPolicy.decayStartDay} with a population floor of ${populationPolicy.minimum}. Housing is the source of population growth. ${olderDisplayRules}${olderLaborRules} To produce by hand, submit a name and, for a compound good, two distinct inputs to consume. To build a factory, submit its output good ID and spend one finished unit plus the construction fee. ${olderFactoryRules} These rules apply to this saved run.\n\n${spec}`;
   const owner = Object.hasOwn(state.players, player) ? state.players[player] : undefined;
   ensure(owner?.active && state.order.includes(player) && state.phase === "actions", "Player turn is not open");
-  const snapshots = playerRecords(store.events(run), state.day, player);
+  const documents = Object.values(state.documents ?? {}).filter(document => document.holder === player)
+    .map(({ id, creator, createdDay, text }) => ({ id, creator, createdDay, text }));
+  const heldDocumentIds = new Set(documents.map(document => document.id));
+  const snapshots = playerRecords(store.events(run), state.day, player, heldDocumentIds);
   const guide = readFileSync(guideUrl, "utf8");
   const actionHelp = Object.fromEntries(availableActions(state, player, Object.keys(actionSchemas) as ActionType[])
+    .filter(type => actionInRulesVersion(type, version))
     .map(type => [type, z.toJSONSchema(actionSchemaFor(type, version, state.election))]));
   const schema = {
     type: "object", required: ["actions", "journal"], additionalProperties: false,
@@ -143,18 +152,48 @@ export function createSnapshot(store: Store, run: string, player: string) {
   return {
     run, day: state.day, phase: state.phase, player, rules, actionHelp,
     records: snapshots,
+    documents,
     dossier: {
-      identity: { id: player, name: owner.profile.name, office: officeOf(state, player) ?? null },
-      run, day: state.day, phase: state.phase, objective: quotedSection(guide, "## Shared objective"),
+      objective: quotedSection(guide, "## Shared objective"),
+      dailyActionsGuidance: "Submit one ordered actions array and one private journal. Immediate actions such as cash transfers, displays, and factory builds run first. Government and due court orders resolve before labor. Factory and manual production follow the labor auction. Queued goods transfers settle before Citizen Market sales. Use the day's seeded player order for ties unless a rule specifies another priority.",
       baseGoodsGuidance: version >= 6 ? quotedSection(guide, "### Base goods") :
         "Order-1 goods are raw materials such as Wood, Stone, Water, Clay, or Reeds. Invent other raw materials as needed. To make one by hand, submit its name without inputs.",
+      factoryLaborGuidance: [
+        `Building a factory burns $3 × ${version < 7 ? "output order × " : ""}4^n, where n is the number of factories you already own.`,
+        version >= 6
+          ? "Submit its output name and, for a compound good, two distinct input good IDs. The build consumes one of each input and immediately yields one output unit. Run one owned factory manually to make one unit without wages, using its recipe inputs."
+          : "Submit the output good ID and spend one finished unit to build. For manual production, submit a name and, for a compound good, two distinct input IDs to consume. Manual production makes one unit without wages.",
+        version >= 7
+          ? `You can run one factory manually even if you bid for labor for it. Manual runs follow hired production and use any recipe inputs left in stock. Each factory can hire up to ${maxFactoryWorkers} workers per day at any tier. Demolishing an owned factory cancels its queued production and removes it from the cost calculation for later builds. There is no fee or salvage.`
+          : "Choose manual production or labor bids for the day.",
+        "Each factory can bid once. Tier t supplies floor(opening population / 2^t) workers at a minimum wage of $0.10 × 2^t. Clear high tiers first, with no rollover, and rank higher wages first within each tier. Each worker produces one unit when the recipe inputs are available.",
+        version >= 5
+          ? "The bid wage is the exact wage per worker hired. Fills are limited by available workers, cash, and complete recipe input sets."
+          : `You need enough cash to cover the full requested quantity at your bid wage. ${version === 4
+            ? "You also need unreserved inputs for the full quantity."
+            : "Wages are due for all workers hired even if inputs run short."} The tier pays one wage, the lowest winning bid when eligible demand exceeds supply, or the minimum otherwise. Labor supply can partially fill a bid.`,
+        "The public labor report groups yesterday's hires by tier and paid wage and shows how many workers were hired at each wage.",
+      ].join(" "),
       citizenMarketGuidance: quotedSection(guide, "### Citizen Market"),
-      laborReport: snapshots.find(event => event.kind === "labor_market" && event.day === state.day - 1)?.data ?? null,
-      profile: owner.profile.profile,
+      populationGuidance: `Outgoing queued transfers are filled before sale commitments. Starting on day ${populationPolicy.decayStartDay}, unemployment reduces population by floor(unemployed / 10), down to a minimum of ${populationPolicy.minimum}. Each completed house adds two citizens for tomorrow.${version >= 6
+        ? " Citizen Market sales add round(total units sold / 20) citizens for tomorrow. All units count equally."
+        : ""}`,
+      tradeLegacyGuidance: `Free DMs go to contacts or between sitting officials, one per recipient per day, and arrive tomorrow. Transfers to other players require contact and settle unilaterally. A public broadcast costs max($3, 0.5% of private cash) and an introduction between two of your contacts costs 2% of private cash, excluding the Treasury. You can broadcast and sponsor an introduction once each per day. A display permanently consumes its goods, earns each unit's order in legacy points, and burns $1 per point earned. ${version >= 6
+        ? "Display one unit per day, at most once per good ID and up to k distinct order-k goods in your lifetime."
+        : version >= 4
+          ? "Display one order-2 or higher unit per day and at most once per good ID in your lifetime."
+          : "One display per day can contain multiple units of any order."}`,
+      governmentGuidance: "Regular elections begin on day 5 and repeat every 20 days. Vote in your daily batch. Winners take office the next morning. The VP proposes bills, the President signs them into immediate effect, and the VP can change sales tax immediately. Court orders take effect five days after announcement unless canceled. If you cannot pay an enforceable order, your available cash goes to the recipient and you go bankrupt. Pay to recover from illness by the deadline shown in your dossier, five days after falling ill.",
+      ...(version >= 7 ? { documentGuidance: "Create immutable private documents for half the broadcast fee. Only the holder can read the text, creator, and creation day with get_record using a document ID. Transfer a document to a living contact to give them sole access to the original." } : {}),
       journalPrompt: quotedSection(guide, "### Daily journal prompt"),
-      previousJournal: owner.journal,
+      moneyConvention: "All monetary amounts in this dossier, history, and action inputs are in dollars.",
+      rulesRecord: "rules",
+      run, profile: owner.profile.profile,
+      identity: { id: player, name: owner.profile.name, office: officeOf(state, player) ?? null },
+      day: state.day, phase: state.phase,
       state: { cashDollars: owner.cash / 100, status: owner.status, population: state.population, populationPolicy,
         tax: state.tax, contacts: owner.contacts, inventory: owner.inventory,
+        ...(version >= 7 ? { documentIds: [...heldDocumentIds] } : {}),
         ...(version >= 4 ? { displayedGoods: owner.displayedGoods ?? [] } : {}),
         recovery: owner.illSince === undefined ? null : {
           deadline: owner.illSince + 5,
@@ -173,12 +212,12 @@ export function createSnapshot(store: Store, run: string, player: string) {
         ...(officeOf(state, player) === "president" ? { treasuryDollars: state.treasury / 100 } : {}),
       },
       inbox: snapshots.filter(event => event.kind === "dm" && event.visibleDay === state.day && event.data.to === player),
+      previousJournal: owner.journal,
+      laborReport: snapshots.find(event => event.kind === "labor_market" && event.day === state.day - 1)?.data ?? null,
       actionReport: snapshots.filter(event => event.day === state.day - 1 &&
-        ["action_error", "warning", "action_resolved", "labor_fill", "labor_shortfall", "production", "market_payout"].includes(event.kind)),
+        ["action_error", "warning", "action_resolved", "factory_demolished", "labor_fill", "labor_shortfall", "production", "market_payout"].includes(event.kind)),
       recent: snapshots.filter(event => event.kind !== "journal" && event.kind !== "action_accepted" && event.kind !== "labor_market" &&
         (event.day === state.day - 1 || event.day === state.day)).slice(-30),
-      moneyConvention: "All monetary amounts in this dossier, history, and action inputs are in dollars.",
-      rulesRecord: "rules",
       responseSchema: schema,
     },
   };
