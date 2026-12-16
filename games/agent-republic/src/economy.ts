@@ -24,11 +24,16 @@ export function cashSupply(state: State) {
 function broadcastFee(state: State) {
   return Math.max(300, Math.round(cashSupply(state) * 0.005));
 }
-function shorten(text: string, limit: number, player: string, emit: Emit) {
+export const dmCharacterLimit = 500;
+export const broadcastCharacterLimit = 1000;
+
+export function truncateMessage(text: string, limit: number) {
   const chars = Array.from(text);
-  if (chars.length <= limit) return text;
-  const sent = chars.slice(0, limit - 5).join("") + "[...]";
-  emit("warning", [player], { reason: "Message truncated", original: chars.length, limit, sent });
+  return { original: chars.length, sent: chars.length <= limit ? text : chars.slice(0, limit - 5).join("") + "[...]" };
+}
+function shorten(text: string, limit: number, player: string, emit: Emit) {
+  const { original, sent } = truncateMessage(text, limit);
+  if (original > limit) emit("warning", [player], { reason: "Message truncated", original, limit, sent });
   return sent;
 }
 
@@ -63,11 +68,11 @@ export function earlyAction(state: State, player: string, action: Action, key: s
     case "dm":
       ensure(action.to !== player && state.players[action.to]?.active &&
         (owner.contacts.includes(action.to) || (officeOf(state, player) && officeOf(state, action.to))), "DM recipient is not eligible");
-      emit("dm", [player, action.to], { from: player, to: action.to, text: shorten(action.text, 500, player, emit) }, state.day + 1);
+      emit("dm", [player, action.to], { from: player, to: action.to, text: shorten(action.text, dmCharacterLimit, player, emit) }, state.day + 1);
       return true;
     case "broadcast": {
       charge(state, player, broadcastFee(state));
-      emit("broadcast", "public", { player, text: shorten(action.text, 1000, player, emit) });
+      emit("broadcast", "public", { player, text: shorten(action.text, broadcastCharacterLimit, player, emit) });
       return true;
     }
     case "create_document": {

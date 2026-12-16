@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { advanceState, parse } from "./engine.js";
-import { ensure } from "./economy.js";
+import { broadcastCharacterLimit, dmCharacterLimit, ensure, truncateMessage } from "./economy.js";
 import { insertReplacement } from "./government.js";
 import { currentRulesVersion, initialize, profileSchema, restoreProfile, submissionSchema,
   type Event, type Phase, type RulesVersion, type State } from "./model.js";
@@ -153,6 +153,26 @@ export class Store {
     });
   }
 
+  injectMessage(run: string, text: string, recipient?: string) {
+    return this.transaction(() => {
+      const state = this.state(run);
+      ensure(state.phase === "actions" && this.submissions(run, state.day, state.phase).length === 0,
+        "Messages can only be injected before the day's first submission");
+      ensure(text.trim().length > 0, "Message text is required");
+      if (recipient !== undefined) {
+        ensure(Object.hasOwn(state.players, recipient) && state.players[recipient]?.active, "Recipient must be a living player");
+      }
+      const kind = recipient === undefined ? "broadcast" : "dm";
+      const limit = kind === "broadcast" ? broadcastCharacterLimit : dmCharacterLimit;
+      const { original, sent } = truncateMessage(text, limit);
+      const emit = this.emit(run, state);
+      if (recipient === undefined) emit("broadcast", "public", { player: null, text: sent });
+      else emit("dm", [recipient], { from: null, to: recipient, text: sent }, state.day);
+      this.logInput(run, state, "inject_message", { day: state.day, text, recipient });
+      return { run, day: state.day, kind, ...(recipient === undefined ? {} : { recipient }), truncated: original > limit };
+    });
+  }
+
   advance(run: string, close = false) {
     return this.transaction(() => {
       const status = this.status(run);
@@ -219,6 +239,10 @@ export class Store {
             if (row.raw !== null) replay.submit(run, data.day, data.phase, String(row.player), String(row.raw), String(row.source));
           }
           replay.advance(run, data.close);
+        } else if (input.kind === "inject_message") {
+          const data = JSON.parse(String(input.value)) as { day: number; text: string; recipient?: string };
+          ensure(replay.status(run).day === data.day, "Replay diverged before operator message");
+          replay.injectMessage(run, data.text, data.recipient);
         } else if (input.kind === "replace") {
           const data = JSON.parse(String(input.value)) as { eliminated: string; profile: unknown };
           replay.replace(run, data.eliminated, restoreProfile(data.profile));

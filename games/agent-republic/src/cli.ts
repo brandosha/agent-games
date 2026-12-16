@@ -11,6 +11,8 @@ const usage = `Agent Republic operator CLI
   status --run ID
   submit --run ID --day N --phase actions --player ID --file FILE
   advance --run ID [--close-action-collection]
+  inject-dm --run ID --player ID --file FILE
+  inject-broadcast --run ID --file FILE
   replace --run ID --eliminated ID --file profile.json
   snapshot --run ID --player ID
   collect --run ID [--player ID] [--model gpt-6-luna]
@@ -48,6 +50,11 @@ async function execute(store: Store) {
     case "status": return store.status(run);
     case "submit": return store.submit(run, integer("day", 1), req("phase"), req("player"), payload());
     case "advance": return store.advance(run, values["close-action-collection"]);
+    case "inject-dm": return store.injectMessage(run, payload(), req("player"));
+    case "inject-broadcast": {
+      ensure(values.player === undefined, "Use inject-dm to send a message to one player");
+      return store.injectMessage(run, payload());
+    }
     case "replace": return store.replace(run, req("eliminated"), JSON.parse(payload()));
     case "snapshot": return createSnapshot(store, run, req("player"));
     case "inspect": return store.inspect(run, integer("after", 0, 0), Math.min(100, integer("limit", 1, 50)));

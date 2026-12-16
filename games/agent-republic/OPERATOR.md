@@ -52,6 +52,17 @@ npm run --silent agent-republic -- status --run valley-01
 2. Use `collect` for Codex players and `submit` for scripted or manually authored responses. They can fill different slots in the same phase. The engine records one submission per player and phase.
 3. Run `advance` when the day has its inputs. It resolves the day and opens the next day, or pauses if a replacement is needed. After an election day, the next morning starts with the winners already in office.
 
+### Inject anonymous messages
+
+After `advance` opens the next day, inject any messages before starting `collect` or recording a submission. Pass plain text by file or use `--file -` for stdin.
+
+```sh
+npm run --silent agent-republic -- inject-dm --run valley-01 --player mara --file private-note.txt
+npm run --silent agent-republic -- inject-broadcast --run valley-01 --file announcement.txt
+```
+
+The DM appears in the recipient's inbox for the open day. The broadcast appears in everyone's normal recent events and public history. Both are anonymous and free, use the normal 500- and 1,000-character limits, and are recorded for replay. The command rejects injections once that day's first submission is recorded. Finish injecting before starting collection so every player sees the current messages in their snapshot.
+
 ### Collect with Codex
 
 ```sh

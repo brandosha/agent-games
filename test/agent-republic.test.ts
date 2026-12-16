@@ -765,6 +765,47 @@ test("turn snapshots protect player history and the stdio MCP rejects another pl
   }
 });
 
+test("operator injections use the current inbox and public event feed and replay with the run", () => {
+  const dir = mkdtempSync(join(tmpdir(), "republic-inject-"));
+  const path = join(dir, "run.sqlite");
+  const db = new Store(path);
+  try {
+    db.init(run, 42, profiles);
+    db.submit(run, 1, "actions", "p1", submission([{ type: "dm", to: "p0", text: "Yesterday's note" }]));
+    db.advance(run, true);
+    const cli = fileURLToPath(new URL("../games/agent-republic/src/cli.js", import.meta.url));
+    const inject = (kind: string, content: string, ...options: string[]) => spawnSync(process.execPath,
+      [cli, kind, "--db", path, "--run", run, "--file", "-", ...options], { input: content, encoding: "utf8" });
+    const dm = inject("inject-dm", "x".repeat(501), "--player", "p0");
+    assert.equal(dm.status, 0, dm.stderr);
+    assert.deepEqual(JSON.parse(dm.stdout), { run, day: 2, kind: "dm", recipient: "p0", truncated: true });
+    const broadcast = inject("inject-broadcast", "Market day announcement");
+    assert.equal(broadcast.status, 0, broadcast.stderr);
+    assert.equal(inject("inject-dm", "Missing recipient").status, 1);
+    assert.equal(inject("inject-broadcast", "Private note", "--player", "p0").status, 1);
+    const recipient = createSnapshot(db, run, "p0");
+    const observer = createSnapshot(db, run, "p2");
+    assert.deepEqual(recipient.dossier.inbox.map(event => event.data), [
+      { from: "p1", to: "p0", text: "Yesterday's note" },
+      { from: null, to: "p0", text: "x".repeat(495) + "[...]" },
+    ]);
+    assert.ok(!observer.records.some(event => event.kind === "dm"));
+    for (const player of [recipient, observer]) {
+      assert.deepEqual(player.dossier.recent.find(event => event.kind === "broadcast")?.data,
+        { player: null, text: "Market day announcement" });
+    }
+    assert.equal(db.state(run).players.p0!.cash, 10000);
+    db.submit(run, 2, "actions", "p0", submission());
+    assert.equal(inject("inject-broadcast", "Too late").status, 1);
+    db.advance(run, true);
+    assert.deepEqual(createSnapshot(db, run, "p0").dossier.inbox, []);
+    assert.ok(db.verifyReplay(run).matched);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("one daily batch carries the first ballot and actions, and bankruptcy still pauses the same day", () => {
   const dir = mkdtempSync(join(tmpdir(), "republic-test-"));
   const path = join(dir, "test.sqlite");

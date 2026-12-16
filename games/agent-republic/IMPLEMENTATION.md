@@ -89,6 +89,8 @@ Store the current simulation state and its history in the same database. The ope
 
 Operator commands `inspect` and `submissions` expose persisted events and raw submissions. `inspect` accepts `--after` and `--limit` to page through the run. `verify-replay` recomputes state and events in a temporary database and compares them with the saved run.
 
+The operator can inject anonymous DMs and broadcasts before the first submission of an open day. These use the existing `dm` and `broadcast` events with a null sender. A private injection is visible to its recipient in the open day's inbox. A broadcast uses public event visibility. Record the original text in the operator input log so replay applies the same truncation and delivery.
+
 Sales-driven population growth was added within version 6. Replaying an earlier version 6 run can diverge if its sales would have increased population under the new rule.
 
 ### Settlement checks
